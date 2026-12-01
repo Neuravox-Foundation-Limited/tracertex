@@ -1,0 +1,15 @@
+{
+  "label": "production-real-note-first-run",
+  "date": "2026-12-01",
+  "commit": "8b92366",
+  "environment": "production, tracertext.com",
+  "document": "private benchmark briefing note, 1,050 words, not in the repo",
+  "writer": "owner's real profile",
+  "status": "failed",
+  "errorCode": "GLOBAL_VALIDATION_FAILED",
+  "model": "@cf/google/gemma-4-26b-a4b-it",
+  "wallTimeMs": 81000,
+  "wordCounts": {
+    "source": 1050
+  }
+}
