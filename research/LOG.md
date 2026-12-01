@@ -210,3 +210,12 @@ Entries up to and including the first real-document run were reconstructed on 1 
   - Migration 0005 (one added column) is written and tested locally. It has not been applied to production. Sample storage works with or without the column, and only saving a spoken transcript waits for it.
 - Outcome: passed on the stated aims. No chopped section, one voice, faithful. The cost is plain in the numbers: with a stand-in writer whose formal rhythm is close to the document's, the engine now changes almost nothing. Whether it finds real differences to apply depends on the owner's evidence, whose formal median of 24 words is longer than this document's.
 - Open questions: a thinking profile from 426 words is generic, and counts of exactly 2 suggest the model is reporting the minimum it was asked for. It needs a real transcript of some length before it can be judged.
+
+## 2026-12-01 · Running prose and one voice release deployed
+
+- Commits: e46103e (evidence), f8b203c (engine, judges, thinking profile), 91665b9 (Spoken tag).
+- Worker version: c2162aa1-15cb-4c85-be75-ff62bfcb1a38. This entry is a documentation commit and triggers one more build of the same code.
+- Change: none beyond the commits above. Migration 0005 is not applied to production.
+- Hypothesis: none. Deployment record.
+- Metrics: "Workers Builds: tracertext" check completed with success on 91665b9. Signed out, the site root and `/api/health` answer 302 to the Access login.
+- Outcome: deployed. The stored production fingerprint (version 3) was built from unfiltered text and is refreshed in memory on the next request, so the next production run already uses the filtered formal rhythm (median 24). Saving a spoken transcript waits for migration 0005.
