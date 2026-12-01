@@ -1,4 +1,6 @@
-import type { CalibrationTaskType, EvidenceRegister, StyleFingerprint, WriterProfile, WritingSample, WritingSession } from "../editor/eventTypes";
+import type { CalibrationTaskType, EvidenceRegister, EvidenceWords, RhythmProfile, StyleFingerprint, WriterProfile, WritingSample, WritingSession } from "../editor/eventTypes";
+import { runningProse } from "./prose";
+import { transcriptWordCount } from "./transcript";
 import { extractTextFeatures, paragraphs, sentences } from "./extractFeatures";
 import { buildRhythmProfile } from "./rhythm";
 import { measureVoice } from "./voice";
@@ -118,10 +120,12 @@ export const EXCERPT_POOL_WORDS = 3_000;
  * any, so a long sample cannot crowd out the rest.
  */
 export function selectRepresentativeExcerpts(sessions: WritingSession[], samples: WritingSample[] = []): StyleFingerprint["representativeExcerpts"] {
+  // Excerpts are examples of sentence construction, so they are running prose
+  // only, and a spoken transcript is never one of them.
   const sources: Excerpt[][] = [
-    ...[...samples].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((sample) => excerptsFrom(sample.text.trim(), 5).map((text) => ({ sessionId: sample.id, taskType: "sample" as const, register: sample.register, text }))),
-    ...[...sessions].sort((a, b) => b.completedAt.localeCompare(a.completedAt)).map((session) => excerptsFrom(session.finalDocument.trim(), 3).map((text) => ({ sessionId: session.id, taskType: session.taskType, register: registerOfTask(session.taskType), text }))),
-  ];
+    ...[...samples].filter(showsSentenceConstruction).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((sample) => excerptsFrom(runningProse(sample.text), 5).map((text) => ({ sessionId: sample.id, taskType: "sample" as const, register: sample.register, text }))),
+    ...[...sessions].sort((a, b) => b.completedAt.localeCompare(a.completedAt)).map((session) => excerptsFrom(runningProse(session.finalDocument), 3).map((text) => ({ sessionId: session.id, taskType: session.taskType, register: registerOfTask(session.taskType), text }))),
+  ].filter((source) => source.length > 0);
   const selected: Excerpt[] = []; let total = 0;
   for (let round = 0; round < 5; round += 1) {
     for (const source of sources) {
@@ -134,6 +138,51 @@ export function selectRepresentativeExcerpts(sessions: WritingSession[], samples
   return selected;
 }
 
+/** Written and edited samples show how sentences are built. A spoken transcript does not. */
+export const showsSentenceConstruction = (sample: WritingSample): boolean => (sample.kind ?? "written") !== "spoken";
+
+/** A register needs this many words of running prose before its own rhythm is trusted. */
+export const MIN_REGISTER_WORDS = 300;
+/** Bumped whenever the rules for text-derived statistics change, so stored fingerprints are refreshed before use. */
+export const EVIDENCE_VERSION = 2;
+
+interface TextEvidence { rhythm: RhythmProfile; rhythmByRegister: Partial<Record<EvidenceRegister, RhythmProfile>>; voice: ReturnType<typeof measureVoice>; evidenceWords: EvidenceWords; excerpts: StyleFingerprint["representativeExcerpts"]; proseCorpus: string }
+
+/**
+ * Everything that is measured from the writer's text: rhythm overall and per
+ * register, voice, word counts by kind, and the excerpt pool. All of it comes
+ * from running prose. Spoken transcripts are counted and otherwise left out.
+ */
+export function measureTextEvidence(sessions: WritingSession[], samples: WritingSample[] = []): TextEvidence {
+  const eligible = sessions.filter((session) => session.styleEligible !== false && session.finalDocument.trim().length > 0);
+  const authored = eligible.filter((session) => session.taskType !== "revision");
+  const rhythmSessions = authored.length >= 2 ? authored : eligible;
+  const prose = [
+    ...rhythmSessions.map((session) => ({ register: registerOfTask(session.taskType), kind: "written" as const, text: runningProse(session.finalDocument) })),
+    ...samples.filter(showsSentenceConstruction).map((sample) => ({ register: sample.register, kind: sample.kind ?? "written" as const, text: runningProse(sample.text) })),
+  ].filter((item) => item.text.length > 0);
+  const of = (register: EvidenceRegister) => prose.filter((item) => item.register === register);
+  const count = (items: typeof prose) => items.reduce((sum, item) => sum + words(item.text).length, 0);
+  const rhythmByRegister: Partial<Record<EvidenceRegister, RhythmProfile>> = {};
+  for (const register of ["formal", "informal"] as const) if (count(of(register)) >= MIN_REGISTER_WORDS) rhythmByRegister[register] = buildRhythmProfile(of(register).map((item) => item.text));
+  const texts = prose.map((item) => item.text);
+  const kindWords = (kind: "written" | "edited", register: EvidenceRegister) => count(prose.filter((item) => (item.kind === "edited" ? "edited" : "written") === kind && item.register === register));
+  return {
+    rhythm: buildRhythmProfile(texts), rhythmByRegister, voice: measureVoice(texts),
+    evidenceWords: { writtenFormal: kindWords("written", "formal"), writtenInformal: kindWords("written", "informal"), editedFormal: kindWords("edited", "formal"), editedInformal: kindWords("edited", "informal"), spoken: samples.filter((sample) => sample.kind === "spoken").reduce((sum, sample) => sum + transcriptWordCount(sample.text), 0) },
+    excerpts: selectRepresentativeExcerpts(eligible, samples), proseCorpus: texts.join("\n\n"),
+  };
+}
+
+/** True for a fingerprint whose text-derived statistics were built under older rules. */
+export const needsEvidenceRefresh = (fingerprint: StyleFingerprint): boolean => (fingerprint.statistics.evidenceVersion ?? 0) < EVIDENCE_VERSION;
+
+/** The same fingerprint with its text-derived statistics rebuilt from the evidence. Nothing else changes. */
+export function refreshEvidence(fingerprint: StyleFingerprint, sessions: WritingSession[], samples: WritingSample[] = []): StyleFingerprint {
+  const evidence = measureTextEvidence(sessions, samples);
+  return { ...fingerprint, statistics: { ...fingerprint.statistics, rhythm: evidence.rhythm, rhythmByRegister: evidence.rhythmByRegister, voice: evidence.voice, evidenceWords: evidence.evidenceWords, evidenceVersion: EVIDENCE_VERSION }, representativeExcerpts: evidence.excerpts.length ? evidence.excerpts : fingerprint.representativeExcerpts };
+}
+
 /**
  * Pasted samples are language-only evidence. They join the corpus for
  * exemplars, rhythm, voice and vocabulary counts. The interaction and
@@ -142,12 +191,14 @@ export function selectRepresentativeExcerpts(sessions: WritingSession[], samples
 export function buildStyleFingerprint(sessions: WritingSession[], profile: WriterProfile, previous?: StyleFingerprint, samples: WritingSample[] = []): StyleFingerprint {
   const eligible = sessions.filter((session) => session.styleEligible !== false && session.finalDocument.trim().length > 0);
   const pasted = samples.filter((sample) => sample.text.trim().length > 0);
-  const authoredTexts = [...rhythmSourceTexts(eligible), ...pasted.map((sample) => sample.text)];
-  const corpus = [...eligible.map((session) => session.finalDocument), ...pasted.map((sample) => sample.text)].join("\n\n");
+  const textEvidence = measureTextEvidence(eligible, pasted);
+  // Vocabulary and connective counts read the prose the writer wrote. A spoken
+  // transcript is left out here as well: its punctuation is the transcriber's.
+  const corpus = [...eligible.map((session) => session.finalDocument), ...pasted.filter(showsSentenceConstruction).map((sample) => sample.text)].join("\n\n");
   const features = extractTextFeatures(corpus);
   const opens = sentences(corpus).map((sentence) => words(sentence).slice(0, 3).join(" ").toLowerCase()).filter(Boolean);
   const phrases = top(features.phrases, 18);
-  const excerpts = selectRepresentativeExcerpts(eligible, pasted);
+  const excerpts = textEvidence.excerpts;
   const sourceWordCount = words(corpus).length;
   const evidence = Math.min(100, Math.round(sourceWordCount / 8));
   const exemplarConfidence = Math.min(100, new Set(excerpts.map((excerpt) => excerpt.sessionId)).size * 20);
@@ -161,11 +212,10 @@ export function buildStyleFingerprint(sessions: WritingSession[], profile: Write
       meanParagraphWords: profile.linguistic.meanParagraphWords, paragraphLengthDistribution: profile.linguistic.paragraphLengthDistribution,
       punctuationFrequency: features.punctuationFrequency, transitionFrequency: countTerms(corpus, transitions), hedgeFrequency: countTerms(corpus, hedges), functionWordFrequency: countTerms(corpus, functionWords),
       sentenceOpeningPatterns: top([...new Map(opens.map((item) => [item, opens.filter((candidate) => candidate === item).length])).entries()], 8), commonPhrases: phrases,
-      rhythm: buildRhythmProfile(authoredTexts),
-      voice: measureVoice(authoredTexts),
+      rhythm: textEvidence.rhythm, rhythmByRegister: textEvidence.rhythmByRegister, voice: textEvidence.voice, evidenceWords: textEvidence.evidenceWords, evidenceVersion: EVIDENCE_VERSION,
     },
     rhetoricalPatterns: { sentenceConstruction: [], paragraphMovement: [], qualificationPatterns: [], argumentPatterns: [], transitionPatterns: [], lexicalPreferences: [], avoidedPatterns: [] },
-    representativeExcerpts: excerpts,
+    representativeExcerpts: excerpts, ...(previous?.thinkingProfile ? { thinkingProfile: previous.thinkingProfile } : {}),
     confidence: { statistics: evidence, rhetoricalPatterns: 0, exemplars: exemplarConfidence, overall: Math.round((evidence + exemplarConfidence) / 2) },
   };
 }

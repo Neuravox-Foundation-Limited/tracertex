@@ -107,7 +107,26 @@ export type EvidenceRegister = "formal" | "informal";
  * evidence. Language only: it has no keystrokes, so it never informs the
  * interaction or composition profile.
  */
-export interface WritingSample { id: string; register: EvidenceRegister; text: string; createdAt: string }
+export interface WritingSample { id: string; register: EvidenceRegister; /** Absent on samples stored before kinds existed, which are all written. */ kind?: EvidenceKind; text: string; createdAt: string }
+
+/**
+ * What a pasted sample is evidence of.
+ * - "written": prose the user wrote. It shows sentence construction.
+ * - "spoken": a transcript of the user talking. Its punctuation and sentence
+ *   boundaries belong to the transcriber, so it shows vocabulary and how a
+ *   point is argued, and never sentence construction.
+ * - "edited": speech the user then edited into prose. It counts as written.
+ */
+export type EvidenceKind = "written" | "spoken" | "edited";
+
+export type ThinkingAspect = "opening" | "ordering" | "examples" | "emphasis" | "commitment" | "words" | "connectives";
+/** One evidence-bound observation about how the speaker makes a point, with the number of times it was seen. */
+export interface ThinkingObservation { aspect: ThinkingAspect; observation: string; count: number }
+/** Built from spoken evidence by one model call and cached until that evidence changes. */
+export interface ThinkingProfile { sampleIds: string[]; sourceWordCount: number; createdAt: string; observations: ThinkingObservation[] }
+
+/** Words of evidence by kind and register. Written and edited counts are of running prose after filtering. Spoken counts are of the cleaned transcript. */
+export interface EvidenceWords { writtenFormal: number; writtenInformal: number; editedFormal: number; editedInformal: number; spoken: number }
 
 /** Grammatical voice measured from prose: the share of sentences with a passive construction. */
 export interface VoiceProfile { sentenceCount: number; passiveSentences: number; passiveShare: number }
@@ -154,6 +173,11 @@ export interface StyleFingerprint {
     rhythm?: RhythmProfile;
     /** Active and passive habit measured from genuine prose; absent on fingerprints stored before it existed. */
     voice?: VoiceProfile;
+    /** Rhythm measured separately on formal and on informal running prose. */
+    rhythmByRegister?: Partial<Record<EvidenceRegister, RhythmProfile>>;
+    evidenceWords?: EvidenceWords;
+    /** Which rules built the text-derived statistics. A lower number means they are rebuilt before use. */
+    evidenceVersion?: number;
   };
   rhetoricalPatterns: {
     sentenceConstruction: string[];
@@ -168,6 +192,7 @@ export interface StyleFingerprint {
   representativeExcerpts: Array<{ sessionId: string; taskType: CalibrationTaskType | "sample"; register?: EvidenceRegister; text: string }>;
   /** Pasted writing samples that contributed, by id. */
   sourceSampleIds?: string[];
+  thinkingProfile?: ThinkingProfile;
   confidence: { statistics: number; rhetoricalPatterns: number; exemplars: number; overall: number };
 }
 
