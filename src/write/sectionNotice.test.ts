@@ -16,8 +16,8 @@ describe("section notice", () => {
   });
 
   it("treats sections left as written as a result, and asks for a close read of unchecked ones", () => {
-    expect(sectionNotice([section(0, "transformed"), section(1, "close_to_source")])).toBe("1 of 2 sections already read like your writing and was left as written.");
-    expect(sectionNotice([section(0, "close_to_source"), section(1, "close_to_source"), section(2, "kept_as_source")])).toBe("2 of 3 sections already read like your writing and were left as written. 1 of 3 sections was left unchanged because a safe rewrite was not found.");
+    expect(sectionNotice([section(0, "transformed"), section(1, "close_to_source")])).toBe("1 of 2 sections already read like your writing and was left as written or nearly so.");
+    expect(sectionNotice([section(0, "close_to_source"), section(1, "close_to_source"), section(2, "kept_as_source")])).toBe("2 of 3 sections already read like your writing and were left as written or nearly so. 1 of 3 sections was left unchanged because a safe rewrite was not found.");
     expect(sectionNotice([section(0, "kept_as_source")])).toBe("1 of 1 section was left unchanged because a safe rewrite was not found.");
     expect(sectionNotice([{ ...section(0, "transformed"), faithfulness: { status: "unchecked" } }, { ...section(1, "transformed"), faithfulness: { status: "checked" } }])).toBe("1 rewritten section could not be given the full meaning check. Please read it closely.");
   });

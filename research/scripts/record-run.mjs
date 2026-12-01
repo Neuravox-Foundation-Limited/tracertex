@@ -24,7 +24,7 @@ const numbers = (object, keys) => Object.fromEntries(keys.map((key) => [key, num
 // "below_movement_floor" is the outcome used before 1 December 2026, kept so older responses still record.
 const OUTCOMES = ["transformed", "close_to_source", "kept_as_source", "below_movement_floor", "preserved"];
 const KEPT_REASONS = ["NO_MODEL_OUTPUT", "NO_SAFE_CANDIDATE", "GLOBAL_VALIDATION", "FAITHFULNESS"];
-const CLOSE_REASONS = ["VERBATIM", "STYLE_JUDGE", "FAITHFULNESS_REVERTED"];
+const CLOSE_REASONS = ["VERBATIM", "STYLE_JUDGE", "FAITHFULNESS_REVERTED", "MOSTLY_VERBATIM", "STYLE_TIE"];
 const FAITHFULNESS_STATUS = ["checked", "unchecked", "not_needed"];
 const FAITHFULNESS_KINDS = ["new_assertion", "agent", "strength", "examples", "cause_condition_qualifier", "dropped", "other"];
 const JUDGE_WINNERS = ["candidate", "source", "tie", "unavailable"];
@@ -55,6 +55,7 @@ const record = {
   belowMovementFloor: typeof response.belowMovementFloor === "boolean" ? response.belowMovementFloor : undefined,
   closeToSource: typeof response.closeToSource === "boolean" ? response.closeToSource : undefined,
   passive: response.passive ? numbers(response.passive, ["source", "output", "writer"]) : undefined,
+  evidence: response.evidence ? { available: numbers(response.evidence.available, ["words", "excerpts", "sources", "formalWords", "informalWords"]), sent: numbers(response.evidence.sent, ["words", "excerpts", "formalWords", "informalWords"]) } : undefined,
   retried: typeof response.retried === "boolean" ? response.retried : undefined,
   movement: response.movement ? { ...numbers(response.movement, ["sentenceRetention", "exactSentenceRetention", "lexicalChange", "clauseOrderChange", "boundaryChange", "openingChange", "paragraphRestructure", "structuralScore", "movementScore"]), tooLightReasons: (response.movement.tooLightReasons ?? []).map((reason) => label(reason, REASONS)).filter(Boolean) } : undefined,
   sections: Array.isArray(response.sections) ? response.sections.map((section) => ({

@@ -1,0 +1,46 @@
+{
+  "label": "production-thin-informal-evidence-baseline",
+  "date": "2026-12-01",
+  "commit": "1dc6cba",
+  "workerVersion": "d52b1f32-8a00-41c1-8824-4fed86c3b6eb",
+  "environment": "production (tracertext.com), signed-in owner, real profile",
+  "document": "private real briefing note, 1,050 words, not in the repo",
+  "writer": "owner's real profile",
+  "experiment": "evidence size",
+  "condition": "thin informal evidence",
+  "status": "completed",
+  "model": "@cf/google/gemma-4-26b-a4b-it",
+  "profileVersion": 6,
+  "fingerprintVersion": 2,
+  "evidence": {
+    "available": {
+      "words": 340
+    },
+    "note": "mostly informal, from 2 server sessions. Per-register counts were not in the response at this version."
+  },
+  "wallTimeMs": 31000,
+  "modelCalls": 22,
+  "neurons": 403,
+  "movement": {
+    "exactSentenceRetention": 0.738,
+    "movementScore": 0.027
+  },
+  "faithfulness": {
+    "flagged": 1,
+    "revertedSentences": 1
+  },
+  "styleJudge": {
+    "candidate": 1,
+    "candidateConfidence": 0.7,
+    "tie": 4,
+    "source": 0
+  },
+  "humanReading": {
+    "reader": "owner, manual read of the full output",
+    "meaningChanges": 0,
+    "passiveFlips": 0,
+    "listsAndLabelsIntact": true,
+    "verdict": "Output is nearly the source."
+  },
+  "source": "Summary figures reported by the owner. The full response was not saved, so per-section rows are absent."
+}

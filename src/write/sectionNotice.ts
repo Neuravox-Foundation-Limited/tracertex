@@ -12,7 +12,7 @@ export function sectionNotice(report: SectionReport[] | undefined): string {
   const unchecked = prose.filter((section) => section.outcome === "transformed" && section.faithfulness?.status === "unchecked").length;
   const total = prose.length; const plural = total === 1 ? "section" : "sections";
   const parts: string[] = [];
-  if (close) parts.push(`${close} of ${total} ${plural} already read like your writing and ${close === 1 ? "was" : "were"} left as written.`);
+  if (close) parts.push(`${close} of ${total} ${plural} already read like your writing and ${close === 1 ? "was" : "were"} left as written or nearly so.`);
   if (kept) parts.push(`${kept} of ${total} ${plural} ${kept === 1 ? "was" : "were"} left unchanged because a safe rewrite was not found.`);
   if (unchecked) parts.push(`${unchecked} rewritten ${unchecked === 1 ? "section" : "sections"} could not be given the full meaning check. Please read ${unchecked === 1 ? "it" : "them"} closely.`);
   return parts.join(" ");

@@ -155,3 +155,23 @@ Entries up to and including the first real-document run were reconstructed on 1 
 - Hypothesis: none. Deployment record.
 - Metrics: "Workers Builds: tracertext" check completed with success on 36ad8e4. The `writing_samples` table and its index exist in production with 0 rows. Signed out, the site root, `/api/health` and `/api/writing-samples` each answer 302 to the Access login.
 - Outcome: deployed. The production run with the real profile is still to be done. Its questions are whether the style judge prefers the rewrite when it has the real writer's examples, and how many sections come back close to source.
+
+## 2026-12-01 · Production baseline for the evidence-size experiment: thin informal evidence
+
+- Commit: 1dc6cba. Worker version: d52b1f32-8a00-41c1-8824-4fed86c3b6eb. Run file: `runs/2026-12-01-production-thin-informal-evidence-baseline.json`.
+- Change: none. The owner ran the real note in production with the real profile (version 6) and fingerprint (version 2), which holds 340 words of the writer's prose, mostly informal.
+- Hypothesis: with likeness and faithfulness as the objective and very little formal evidence of the writer, the engine has little reason to change a formal document and returns something close to it.
+- Metrics: HTTP 200, 31 seconds, 22 model calls, 403 neurons. Exact sentence retention 0.738, movement 0.027. Faithfulness: 1 sentence flagged and 1 reverted. Style judge: 1 win for the rewrite at confidence 0.7 and 4 ties.
+- Human reading (the owner): 0 meaning changes, no passive flips, lists and labels intact. The output is nearly the source.
+- Outcome: this is the baseline condition, "thin informal evidence". Faithfulness and form hold. The engine finds almost nothing it can justify changing, and the style judge cannot separate rewrite from source on 340 mostly informal words. Later conditions add formal prose and repeat the run on the same document. The measures to compare are the style judge's wins and confidence, exact sentence retention, and the reader's verdict.
+- Defect found: five sections that were almost entirely verbatim were labelled "transformed". Fixed in the next entry.
+
+## 2026-12-01 · Honest labels for near-verbatim sections, and evidence counts in the metadata
+
+- Commit: this commit (parent 1dc6cba).
+- Change:
+  - A section is labelled close to source when the style judge returns a tie, or when more than 70% of its source sentences come back word for word. The rewrite is still returned in both cases. Only the label changes.
+  - `/api/transform` returns fingerprint evidence as counts: words, excerpts and sources available, words available by register, and the mean words and excerpts sent per section, by register. No text.
+- Hypothesis: none about style. The labels now describe what happened, and each run records the evidence condition it ran under, which the evidence-size experiment needs.
+- Metrics: 158 tests passing (155 before). Under the new rule the baseline run above would report 1 section transformed at most.
+- Outcome: passed.

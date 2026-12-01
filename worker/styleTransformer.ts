@@ -1,4 +1,5 @@
 import type { RhythmProfile, StyleFingerprint, WriterProfile } from "../src/editor/eventTypes";
+import { registerOfTask, selectExemplars } from "../src/profile/styleFingerprint";
 import { compareProtectedFacts } from "../src/validation/compareProtectedFacts";
 import { compareSemanticSignals } from "../src/validation/compareSemanticSignals";
 import { buildRhythmProfile, OPENING_TYPES, rhythmSentences, rhythmWords } from "../src/profile/rhythm";
@@ -40,7 +41,35 @@ export type SectionOutcome = AttemptKind | "preserved";
  */
 export type SectionStatus = "transformed" | "close_to_source" | "kept_as_source" | "preserved";
 export type KeptReason = "NO_MODEL_OUTPUT" | "NO_SAFE_CANDIDATE" | "GLOBAL_VALIDATION" | "FAITHFULNESS";
-export type CloseReason = "VERBATIM" | "STYLE_JUDGE" | "FAITHFULNESS_REVERTED";
+/**
+ * Why a section counts as close to source. The first three return the source
+ * itself. With "MOSTLY_VERBATIM" and "STYLE_TIE" the rewrite is returned, and
+ * it is so near the source, or so evenly matched with it, that calling it
+ * transformed would overstate what happened.
+ */
+export type CloseReason = "VERBATIM" | "STYLE_JUDGE" | "FAITHFULNESS_REVERTED" | "MOSTLY_VERBATIM" | "STYLE_TIE";
+/** A section with more than this share of its source sentences returned word for word is close to source. */
+export const MOSTLY_VERBATIM = .7;
+
+/** How much of the writer's own prose the fingerprint holds, and how much of it a request puts in front of the model. Counts only. */
+export interface EvidenceReport {
+  available: { words: number; excerpts: number; sources: number; formalWords: number; informalWords: number };
+  /** Mean per prose section, since each section draws its own exemplars. */
+  sent: { words: number; excerpts: number; formalWords: number; informalWords: number };
+}
+
+export function evidenceReport(fingerprint: StyleFingerprint | undefined, passages: string[]): EvidenceReport {
+  type Excerpt = StyleFingerprint["representativeExcerpts"][number];
+  const count = (excerpts: Excerpt[]) => {
+    const words = (register: "formal" | "informal") => excerpts.filter((excerpt) => (excerpt.register ?? registerOfTask(excerpt.taskType)) === register).reduce((sum, excerpt) => sum + wordCount(excerpt.text), 0);
+    const formalWords = words("formal"); const informalWords = words("informal");
+    return { words: formalWords + informalWords, excerpts: excerpts.length, formalWords, informalWords };
+  };
+  const pool = fingerprint?.representativeExcerpts ?? [];
+  const drawn = fingerprint ? passages.map((passage) => count(selectExemplars(passage, fingerprint))) : [];
+  const mean = (key: "words" | "excerpts" | "formalWords" | "informalWords") => drawn.length ? Math.round(drawn.reduce((sum, item) => sum + item[key], 0) / drawn.length) : 0;
+  return { available: { ...count(pool), sources: new Set(pool.map((excerpt) => excerpt.sessionId)).size }, sent: { words: mean("words"), excerpts: mean("excerpts"), formalWords: mean("formalWords"), informalWords: mean("informalWords") } };
+}
 /** "unchecked" means the judge call failed or could not be read, so only the deterministic gates vouch for the section. */
 export interface FaithfulnessReport { status: "checked" | "unchecked" | "not_needed"; flagged: number; revertedSentences: number; kinds: FaithfulnessKind[] }
 export interface StyleJudgeReport { winner: "candidate" | "source" | "tie" | "unavailable"; confidence: number }
@@ -59,6 +88,7 @@ export interface TransformationDiagnostics {
   /** How far the expression moved. A diagnostic: it is not a goal and it does not rank candidates. */
   movement: Pick<CandidateDiagnostics, "sentenceRetention" | "exactSentenceRetention" | "lexicalChange" | "clauseOrderChange" | "boundaryChange" | "openingChange" | "paragraphRestructure" | "structuralScore" | "movementScore" | "tooLightReasons">;
   passive: PassiveReport;
+  evidence: EvidenceReport;
   globalValidation: { protectedFactFailures: number; semanticWarnings: number; hardFailures: number };
   selectionReason: string;
 }
@@ -334,7 +364,10 @@ async function transformSection(ai: Ai, section: DraftSection, sectionIndex: num
   if (styleJudge.winner === "source" && styleJudge.confidence >= STYLE_JUDGE_CLEAR) return asSource("close_to_source", "The style judge found the source clearly closer to the writer than the rewrite.", { closeReason: "STYLE_JUDGE", faithfulness, styleJudge }, true);
 
   const output = selected.score.candidate;
-  return { sourceBody: section.body, outputBody: output, score: selected.score, generated: true, diagnostics: { sectionIndex, hasHeading, outcome: "transformed", wordCount: words, outputWordCount: wordCount(output), modelCalls, attempts, selectedAttempt: selected.attempt, selectedCandidateIndex: selected.index, passive: passiveOf(output), faithfulness, styleJudge, selectionReason: "Highest weighted total of style, meaning and fluency among the candidates that passed the safety, form and fluency gates, after the faithfulness check and the style judge." } };
+  // The rewrite is returned either way. It is called transformed only when it
+  // is more than a near copy and the judge did not find the two texts level.
+  const closeReason: CloseReason | undefined = selected.score.diagnostics.exactSentenceRetention > MOSTLY_VERBATIM ? "MOSTLY_VERBATIM" : styleJudge.winner === "tie" ? "STYLE_TIE" : undefined;
+  return { sourceBody: section.body, outputBody: output, score: selected.score, generated: true, diagnostics: { sectionIndex, hasHeading, outcome: closeReason ? "close_to_source" : "transformed", ...(closeReason ? { closeReason } : {}), wordCount: words, outputWordCount: wordCount(output), modelCalls, attempts, selectedAttempt: selected.attempt, selectedCandidateIndex: selected.index, passive: passiveOf(output), faithfulness, styleJudge, selectionReason: "Highest weighted total of style, meaning and fluency among the candidates that passed the safety, form and fluency gates, after the faithfulness check and the style judge." } };
 }
 
 /** Workers allow a limited number of subrequests per invocation. Calls stop when the budget is spent. */
@@ -364,7 +397,8 @@ export async function transformWithProfile(ai: Ai, draft: string, profile: Write
     while (next < sections.length) { const index = next; next += 1; results[index] = await transformSection(ai, sections[index]!, index, profile, fingerprint, budget, register, settings); }
   }));
   if (!results.some((result) => result.generated)) throw new Error("MODEL_RESPONSE_EMPTY");
-  const rewritten = (result: SectionResult) => result.diagnostics.outcome === "transformed";
+  // A section marked close to source may still carry a rewrite, so the text decides, not the label.
+  const rewritten = (result: SectionResult) => result.diagnostics.outcome !== "preserved" && result.outputBody !== result.sourceBody;
   const assemble = (reverted: Set<number>) => sections.map((section, index) => `${section.leading}${renderSection(section, rewritten(results[index]!) && !reverted.has(index) ? results[index]!.outputBody : undefined, paragraphBreak)}`).join("");
 
   // Every section has already passed its own checks against its own source.
@@ -390,7 +424,7 @@ export async function transformWithProfile(ai: Ai, draft: string, profile: Write
     for (const index of reverted) {
       const result = results[index]!;
       result.outputBody = result.sourceBody; result.score = undefined;
-      result.diagnostics = { ...result.diagnostics, outcome: "kept_as_source", keptReason: "GLOBAL_VALIDATION", outputWordCount: result.diagnostics.wordCount, selectedAttempt: "preserved", selectedCandidateIndex: -1, selectionReason: "The reassembled document failed global validation with this section's rewrite in it. Source restored." };
+      result.diagnostics = { ...result.diagnostics, outcome: "kept_as_source", keptReason: "GLOBAL_VALIDATION", closeReason: undefined, outputWordCount: result.diagnostics.wordCount, selectedAttempt: "preserved", selectedCandidateIndex: -1, selectionReason: "The reassembled document failed global validation with this section's rewrite in it. Source restored." };
     }
     transformed = assemble(reverted); global = globalValidation(source, transformed);
   }
@@ -404,7 +438,7 @@ export async function transformWithProfile(ai: Ai, draft: string, profile: Write
   const writerPassiveShare = voiceFor(fingerprint)?.passiveShare; const voice = compareVoice(proseSource, proseOutput, writerPassiveShare);
   const passive: PassiveReport = { source: voice.sourceShare, output: voice.outputShare, ...(writerPassiveShare === undefined ? {} : { writer: writerPassiveShare }) };
   const closeToSource = prose.length > 0 && prose.every((result) => result.diagnostics.outcome !== "transformed");
-  const diagnostics: TransformationDiagnostics = { sections: results.map((result) => result.diagnostics), modelCalls: budget.used, neurons: round(budget.neurons), closeToSource, revertedSections: reverted.size, movement, passive, globalValidation: { protectedFactFailures: global.protectedFactFailures, semanticWarnings: globalSemantic.length, hardFailures: global.hardFailures }, selectionReason: "Each section pools its construction and voice candidates and their sentence-repaired versions. The best candidate that passes the safety, form and fluency gates is checked for faithfulness by a model, with flagged sentences reverted, and then compared blind with the source for likeness to the writer. A section the writer would not change is returned as its source. Movement is reported and does not rank candidates." };
+  const diagnostics: TransformationDiagnostics = { sections: results.map((result) => result.diagnostics), modelCalls: budget.used, neurons: round(budget.neurons), closeToSource, revertedSections: reverted.size, movement, passive, evidence: evidenceReport(fingerprint, prose.map((result) => result.sourceBody)), globalValidation: { protectedFactFailures: global.protectedFactFailures, semanticWarnings: globalSemantic.length, hardFailures: global.hardFailures }, selectionReason: "Each section pools its construction and voice candidates and their sentence-repaired versions. The best candidate that passes the safety, form and fluency gates is checked for faithfulness by a model, with flagged sentences reverted, and then compared blind with the source for likeness to the writer. A section the writer would not change is returned as its source. Movement is reported and does not rank candidates." };
   const sectionSummaries: SectionSummary[] = results.map(({ diagnostics: section, score }) => ({ index: section.sectionIndex, hasHeading: section.hasHeading, wordCount: section.wordCount, outputWordCount: section.outputWordCount, outcome: section.outcome, ...(section.keptReason ? { keptReason: section.keptReason } : {}), ...(section.closeReason ? { closeReason: section.closeReason } : {}), modelCalls: section.modelCalls, ...(score ? { scores: { meaning: score.meaning, style: score.style, fluency: score.fluency, movement: score.movement, total: score.total } } : {}), ...(section.passive ? { passive: section.passive } : {}), ...(section.faithfulness ? { faithfulness: section.faithfulness } : {}), ...(section.styleJudge ? { styleJudge: section.styleJudge } : {}) }));
   return { transformed, scores: results.flatMap((result) => result.score ? [result.score] : []), sections: sectionSummaries, closeToSource, diagnostics };
 }

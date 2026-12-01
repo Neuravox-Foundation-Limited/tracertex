@@ -123,7 +123,8 @@ describe("the six meaning slips", () => {
     const result = await transformWithProfile({ run } as unknown as Ai, source, profile, fingerprint, { random: () => 0 });
     for (const slip of MEANING_SLIPS.slice(0, 5)) { expect(result.transformed, slip.name).not.toMatch(slip.marker); expect(result.transformed, slip.name).toContain(slip.source); }
     expect(result.transformed).toContain(FAITHFUL_CHANGE.rewritten);
-    expect(result.sections[0]).toMatchObject({ outcome: "transformed", faithfulness: { status: "checked", flagged: 4, kinds: ["agent", "new_assertion", "examples", "cause_condition_qualifier"] } });
+    // Six of the seven sentences are back at their source wording, so the section is close to source.
+    expect(result.sections[0]).toMatchObject({ outcome: "close_to_source", closeReason: "MOSTLY_VERBATIM", faithfulness: { status: "checked", flagged: 4, kinds: ["agent", "new_assertion", "examples", "cause_condition_qualifier"] } });
     // One passive among seven sentences is within this writer's habit, so the
     // voice gate lets it through here and the judge is what catches the swapped agent.
     expect(result.diagnostics.sections[0]!.attempts.map((attempt) => attempt.attempt)).toEqual(["structural", "structural-repaired", "voice", "faithfulness-repaired"]);
