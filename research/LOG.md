@@ -219,3 +219,15 @@ Entries up to and including the first real-document run were reconstructed on 1 
 - Hypothesis: none. Deployment record.
 - Metrics: "Workers Builds: tracertext" check completed with success on 91665b9. Signed out, the site root and `/api/health` answer 302 to the Access login.
 - Outcome: deployed. The stored production fingerprint (version 3) was built from unfiltered text and is refreshed in memory on the next request, so the next production run already uses the filtered formal rhythm (median 24). Saving a spoken transcript waits for migration 0005.
+
+## 2026-12-01 · Migration 0005 applied to production
+
+- Commit: b98ee18 (no code change). Worker version: 5a2eb16b-0ca0-4247-afe6-f5e7c107f733.
+- Change: the owner authorised migration `0005_writing_sample_kind.sql`, which adds a `kind` column to `writing_samples` (not null, default `written`, limited to written, spoken or edited). It was applied to the production D1 database.
+- Hypothesis: none. Deployment record.
+- Metrics:
+  - Before and after: 1 row, 1,793 words, 11,353 characters, the same creation time. The existing row reads as kind `written`, register `formal`.
+  - The column exists as TEXT, not null, default `written`.
+  - A placeholder row was inserted with the statement the application uses for a spoken sample (kind `spoken`, register `informal`), read back, and deleted in the same command. The table is back to 1 row with the same totals, and no test row remains.
+  - A row with a kind outside the three allowed values was refused by the CHECK constraint.
+- Outcome: applied. Storage accepts spoken samples. The check was made at the database, because the HTTP route sits behind Access and was not exercised from here. The first signed-in save of a spoken transcript will also build the first thinking profile, which is the part still to be seen in production.
