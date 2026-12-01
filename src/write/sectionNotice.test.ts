@@ -1,0 +1,23 @@
+import { describe, expect, it } from "vitest";
+import { sectionNotice, type SectionReport } from "./sectionNotice";
+
+const section = (index: number, outcome: SectionReport["outcome"]): SectionReport => ({ index, hasHeading: true, wordCount: 100, outcome, modelCalls: 2 });
+
+// Defect 6: the writer is told plainly when part of the document was not rewritten.
+describe("section notice", () => {
+  it("says nothing when every prose section was transformed", () => {
+    expect(sectionNotice([section(0, "preserved"), section(1, "transformed"), section(2, "transformed"), section(3, "preserved")])).toBe("");
+    expect(sectionNotice(undefined)).toBe("");
+  });
+
+  it("counts sections kept as source against prose sections only", () => {
+    const report = [section(0, "preserved"), ...[1, 2, 3, 4].map((index) => section(index, "transformed")), section(5, "kept_as_source"), section(6, "kept_as_source"), section(7, "preserved")];
+    expect(sectionNotice(report)).toBe("2 of 6 sections were left unchanged because a safe rewrite was not found.");
+  });
+
+  it("reports lightly changed sections and a document that stayed close to the source", () => {
+    expect(sectionNotice([section(0, "transformed"), section(1, "below_movement_floor")])).toBe("1 of 2 sections changed only lightly.");
+    expect(sectionNotice([section(0, "kept_as_source")])).toBe("1 of 1 section was left unchanged because a safe rewrite was not found.");
+    expect(sectionNotice([section(0, "transformed")], true)).toBe("This version stays close to your original draft.");
+  });
+});

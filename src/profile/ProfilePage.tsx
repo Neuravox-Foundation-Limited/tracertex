@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ArrowRight, BookOpen, Edit3, MousePointer2 } from "lucide-react";
 import { Link } from "react-router-dom";
 import type { WriterProfile } from "../editor/eventTypes";
-import { getLatestProfile } from "../storage/indexedDb";
+import { loadActiveProfile } from "../storage/activeProfile";
 import { Metric, Progress } from "../components/Metric";
 import { useAuth } from "../auth/AuthContext";
 
@@ -11,7 +11,7 @@ const percent = (value: number) => `${Math.round(value * 100)}%`;
 export function ProfilePage() {
   const { user } = useAuth();
   const [profile, setProfile] = useState<WriterProfile>();
-  useEffect(() => { void getLatestProfile().then(setProfile) }, []);
+  useEffect(() => { void loadActiveProfile().then(setProfile) }, []);
   if (!profile) return <div className="page narrow-page"><header className="page-header"><div><span className="eyebrow">What TracerText has learned</span><h1>Your Writer Profile</h1></div></header><div className="empty-state"><BookOpen size={30} /><h2>Your profile needs genuine writing</h2><p>Complete a calibration session to begin measuring your writing characteristics.</p><Link className="primary-button" to="/calibration">Start calibration <ArrowRight size={16} /></Link></div></div>;
   return <div className="page profile-page">
     <header className="page-header"><div><span className="eyebrow">{user?.onboardingStatus === "COMPLETE" ? "Core calibration complete · " : ""}Profile version {profile.version}</span><h1>Your Writer Profile</h1><p>A transparent summary of the writing behavior TracerText has actually observed.</p></div><div className="overall-confidence"><strong>{profile.confidence.overall}%</strong><span>profile maturity</span></div></header>

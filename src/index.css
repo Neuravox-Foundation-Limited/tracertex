@@ -406,3 +406,4 @@ p { color: var(--text-secondary); line-height: 1.55; }
   .validation-items { align-items: stretch; flex-direction: column; }
   .export-actions { flex-wrap: wrap; }
 }
+.notice-text { margin: 0; padding: 9px 14px; color: var(--warning); background: var(--warning-soft); border-bottom: 1px solid var(--warning-border); font-size: .7rem; }
