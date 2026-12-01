@@ -1,0 +1,38 @@
+{
+  "date": "2026-12-01",
+  "environment": "production (tracertext.com), signed-in owner, real profile",
+  "commit": "7abfef8",
+  "document": "private real briefing note, single line breaks, 1050 words",
+  "status": 200,
+  "wallTimeMs": 34927,
+  "model": "@cf/google/gemma-4-26b-a4b-it",
+  "modelCalls": 17,
+  "profileVersion": 6,
+  "profileConfidence": 59,
+  "fingerprintVersion": 2,
+  "wordCounts": { "source": 1050, "output": 1107 },
+  "belowMovementFloor": false,
+  "retried": true,
+  "movement": { "movementScore": 0.343, "structuralScore": 0.326, "sentenceRetention": 0.452, "exactSentenceRetention": 0.119, "lexicalChange": 0.104, "clauseOrderChange": 0.193, "boundaryChange": 0.095, "openingChange": 0.735, "paragraphRestructure": 0 },
+  "sections": [
+    { "index": 0, "outcome": "preserved", "wordCount": 33, "modelCalls": 0 },
+    { "index": 1, "outcome": "below_movement_floor", "wordCount": 179, "modelCalls": 3, "scores": { "meaning": 100, "style": 74, "fluency": 82, "movement": 29, "total": 75.319 } },
+    { "index": 2, "outcome": "below_movement_floor", "wordCount": 189, "modelCalls": 3, "scores": { "meaning": 100, "style": 80, "fluency": 82, "movement": 32, "total": 78.836 } },
+    { "index": 3, "outcome": "transformed", "wordCount": 145, "modelCalls": 2, "scores": { "meaning": 84, "style": 79, "fluency": 100, "movement": 36, "total": 78.664 } },
+    { "index": 4, "outcome": "transformed", "wordCount": 125, "modelCalls": 3, "scores": { "meaning": 100, "style": 68, "fluency": 100, "movement": 38, "total": 79.79 } },
+    { "index": 5, "outcome": "below_movement_floor", "wordCount": 66, "modelCalls": 3, "scores": { "meaning": 100, "style": 60, "fluency": 100, "movement": 22, "total": 70.259 } },
+    { "index": 6, "outcome": "transformed", "wordCount": 71, "modelCalls": 3, "scores": { "meaning": 100, "style": 74, "fluency": 100, "movement": 57, "total": 89.583 } },
+    { "index": 7, "outcome": "preserved", "wordCount": 216, "modelCalls": 0 }
+  ],
+  "humanReading": {
+    "reader": "coordinating reviewer, manual read of the full output",
+    "verdict": "Pipeline works. Output is mechanically different, less readable than the source, and does not read like a particular writer.",
+    "patterns": [
+      "passive inversion used as the main rewriting move in most sentences",
+      "items inside lists reordered with no stylistic reason",
+      "labelled imperative list items turned into descriptive sentences, changing their function",
+      "repeated 'and' chains replacing comma lists",
+      "at least 6 meaning slips that scored meaning 100: an agent swapped in a passive, 'offers a route' became an assertion that it happens, an example list ('such as') became exhaustive, an added causal 'so', a dropped qualifier, a label merged into its sentence"
+    ]
+  }
+}

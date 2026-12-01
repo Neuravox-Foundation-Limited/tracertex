@@ -8,6 +8,8 @@
  * are never rewritten and never sent to the model.
  */
 
+import { isLabelledItem } from "./styleForm";
+
 export type SectionKind = "prose" | "header" | "references";
 
 export interface DraftSection {
@@ -134,7 +136,9 @@ export function splitDraftIntoSections(draft: string, maximumWords = 250): Draft
     if (isReferenceHeading(block.text)) { flush(); push("references", block, blocks.slice(index + 1)); break; }
     if (isHeading(block.text)) { flush(); heading = block; continue; }
     const blockWords = wordCount(block.text);
-    if (body.length && words + blockWords > maximumWords) flush();
+    // Consecutive labelled items ("Weeks 1-2: …", "Weeks 3-8: …") are one list and stay in one section, so they are styled together.
+    const insideList = body.length > 0 && isLabelledItem(block.text) && isLabelledItem(body.at(-1)!.text) && words + blockWords <= maximumWords * 1.6;
+    if (body.length && words + blockWords > maximumWords && !insideList) flush();
     body.push(block); words += blockWords;
   }
   flush();

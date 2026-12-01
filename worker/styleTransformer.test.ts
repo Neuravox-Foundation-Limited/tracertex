@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StyleFingerprint, WriterProfile, WritingSession } from "../src/editor/eventTypes";
 import { buildStyleFingerprint } from "../src/profile/styleFingerprint";
 import { BRIEFING_BENCHMARK, BRIEFING_BENCHMARK_RECORDED_OUTPUT, SYNTHETIC_CALIBRATION } from "./fixtures/briefingBenchmark";
-import { architectureBrief, buildSentenceRecastPrompt, parseNumberedSentences, passageBrief, rhythmFor } from "./stylePrompts";
-import { type CandidateScore, auditFindings, buildStructuralPrompt, buildVoicePrompt, cleanModelText, detectSourceRegister, deterministicStyleScorer, measureMovement, parseCandidates, rankCandidates, selectFromPool, spliceRecastSentences, splitDraftIntoSections, transformationDepth, transformWithProfile, writerProfileToStyleContext } from "./styleTransformer";
+import { architectureBrief, formRules, parseNumberedSentences, passageBrief, rhythmFor, voiceFor } from "./stylePrompts";
+import { type CandidateScore, auditFindings, RANKING_WEIGHTS, buildStructuralPrompt, buildVoicePrompt, cleanModelText, detectSourceRegister, deterministicStyleScorer, measureMovement, parseCandidates, rankCandidates, selectFromPool, splitDraftIntoSections, transformationDepth, transformWithProfile, writerProfileToStyleContext } from "./styleTransformer";
 
 const profile = {
   version: 2, createdAt: "2026-01-01", updatedAt: "2026-01-02", sampleSessions: 4, sampleWords: 500, sampleEvents: 900,
@@ -19,16 +19,26 @@ const fingerprint: StyleFingerprint = buildStyleFingerprint(sessionsFrom(SYNTHET
 const promptOf = (options: unknown) => (options as { messages: Array<{ content: string }> }).messages[1]!.content;
 const tagged = (prompt: string, tag: string) => prompt.match(new RegExp(`<${tag}>\\n([\\s\\S]*?)\\n</${tag}>`))?.[1] ?? "";
 
-/** A model stand-in. Pass 2 echoes its draft; the corrective pass echoes its sentences unless told otherwise. */
-function fakeAi(structural: (passage: string) => string, recast?: (sentences: string) => string) {
+interface FakeJudges { faithfulness?: (prompt: string) => string; style?: (prompt: string) => string }
+
+/**
+ * A model stand-in. Pass 2 echoes its draft. The faithfulness judge finds
+ * nothing and the style judge prefers text A unless told otherwise. With
+ * `first`, text A is always the rewrite.
+ */
+function fakeAi(structural: (passage: string) => string, judges: FakeJudges = {}) {
   const run = vi.fn(async (_model: string, options: unknown) => {
     const prompt = promptOf(options);
     if (prompt.startsWith("PASS 1")) return { response: structural(tagged(prompt, "passage")) };
     if (prompt.startsWith("PASS 2")) return { response: tagged(prompt, "current_draft") };
-    return { response: recast ? recast(tagged(prompt, "sentences")) : tagged(prompt, "sentences") };
+    if (prompt.startsWith("FAITHFULNESS CHECK")) return { response: judges.faithfulness?.(prompt) ?? '{"flags":[]}' };
+    if (prompt.startsWith("STYLE JUDGE")) return { response: judges.style?.(prompt) ?? '{"closer":"A","confidence":0.8}' };
+    return { response: "" };
   });
   return { ai: { run } as unknown as Ai, run };
 }
+const first = { random: () => 0 };
+const callsFor = (run: ReturnType<typeof fakeAi>["run"], prefix: string) => run.mock.calls.filter(([, options]) => promptOf(options).startsWith(prefix)).length;
 
 const recordedSections = () => {
   const source = splitDraftIntoSections(BRIEFING_BENCHMARK); const recorded = splitDraftIntoSections(BRIEFING_BENCHMARK_RECORDED_OUTPUT);
@@ -44,14 +54,17 @@ describe("prompts and style context", () => {
     expect(context).toContain("medium-length sentences");
     expect(context).toContain("compact paragraphs");
     expect(context).toContain("plainly (4)");
-    expect(context).toContain("never prevents a substantive rewrite");
+    expect(context).toContain("It moderates how strongly you borrow vocabulary.");
   });
 
-  it("asks for structure before vocabulary and gives the model measured, actionable rhythm", () => {
+  it("asks for construction before vocabulary, only where the writer builds differently", () => {
     const passage = splitDraftIntoSections(BRIEFING_BENCHMARK)[1]!.body;
     const prompt = buildStructuralPrompt(passage, fingerprint, "formal");
-    expect(prompt.indexOf("Sentence boundaries")).toBeLessThan(prompt.indexOf("Clause order"));
-    expect(prompt).toContain("wording is handled in the next pass");
+    expect(prompt.indexOf("Sentence boundaries")).toBeLessThan(prompt.indexOf("Clause position"));
+    expect(prompt).toContain("Wording is handled in the next pass");
+    expect(prompt).toContain("Change a sentence only where the writer's examples show a different way of building it.");
+    expect(prompt).toContain("A sentence that already fits the writer stays exactly as it is.");
+    expect(prompt).toContain("Being different from the source is not a goal");
     expect(prompt).toContain("WRITER'S SENTENCE ARCHITECTURE");
     expect(prompt).toMatch(/most sentences run \d+–\d+ words \(median \d+\)/);
     expect(prompt).toMatch(/word counts in order: \d+, \d+/);
@@ -59,6 +72,32 @@ describe("prompts and style context", () => {
     expect(prompt).toContain("FIIRO");
     expect(architectureBrief(rhythmFor(fingerprint), "formal")).not.toContain("first-person");
     expect(passageBrief(passage, rhythmFor(fingerprint), "formal")).toContain("longer than this writer's");
+  });
+
+  it("no longer tells the model to rebuild every sentence or to change voice", () => {
+    const passage = splitDraftIntoSections(BRIEFING_BENCHMARK)[1]!.body;
+    const prompts = [buildStructuralPrompt(passage, fingerprint, "formal"), buildVoicePrompt(passage, passage, [], profile, fingerprint)];
+    for (const prompt of prompts) {
+      expect(prompt).not.toMatch(/EVERY SENTENCE IS REBUILT|must be rebuilt|No such sentence may be carried over/i);
+      expect(prompt).not.toMatch(/recast it in the other voice|active to passive or passive to active/i);
+      expect(prompt).not.toMatch(/is a failed result|Re-divide at least half|break it/);
+      expect(prompt).toContain("Never turn an active sentence into a passive one");
+    }
+  });
+
+  it("tells the model the writer's measured voice, the passage's length and what must keep its form", () => {
+    const voice = voiceFor(fingerprint)!;
+    const labelled = "Weeks 1-2: Screen the short list of districts. A district goes forward only when it has a named lead.\n\nWeeks 3-8: Agree targets for loss, cost and upkeep with the team.";
+    const rules = formRules(labelled, fingerprint);
+    expect(rules).toContain(`This writer uses the passive in about ${Math.round(voice.passiveShare * 100)}% of sentences`);
+    expect(rules).toContain("this passage uses it in 0%");
+    expect(rules).toContain('2 paragraphs have the form "Label: text"');
+    expect(rules).toContain("2 sentences are instructions in the imperative");
+    expect(rules).toContain("The passage has 31 words. The output has between 29 and 33.");
+    expect(rules).toContain("stay in the source's order");
+    const plain = formRules("The board met in March. It approved the plan.", fingerprint);
+    expect(plain).not.toContain("Labelled items");
+    expect(plain).not.toContain("Instructions.");
   });
 
   it("keeps a formal source formal and separates stable style from incidental habits", () => {
@@ -87,12 +126,11 @@ describe("prompts and style context", () => {
     const corrective = buildVoicePrompt(source, "The demonstrator will take three technologies to market.", [], profile, fingerprint, { corrective: true, includeSource: true, repairs: ["Restore “24” exactly as written in the source."] });
     expect(corrective).toContain("REPAIRS REQUIRED FIRST");
     expect(corrective).toContain("<content_reference>");
-    expect(corrective).toContain("Do not restore their construction");
+    expect(corrective).toContain("only to check a fact, a name or how strongly a claim is made");
   });
 
   it("parses numbered corrective output and tolerates the older JSON envelope", () => {
     expect([...parseNumberedSentences("1: First rebuilt.\n2) Second rebuilt.\nnoise\n9: out of range", 2)]).toEqual([[0, "First rebuilt."], [1, "Second rebuilt."]]);
-    expect(buildSentenceRecastPrompt(["One sentence here.", "Another sentence here."], fingerprint, "formal")).toContain("1: One sentence here.\n2: Another sentence here.");
     expect(parseCandidates('{"candidates":[{"id":"a","text":"One."},{"id":"b","text":"Two."}]}')).toEqual(["One.", "Two."]);
     expect(cleanModelText('{"candidates":[{"text":"Wrapped text."}]}')).toBe("Wrapped text.");
     expect(cleanModelText("<passage>\nPlain text.\n</passage>")).toBe("Plain text.");
@@ -121,11 +159,12 @@ describe("style similarity", () => {
 });
 
 describe("candidate ranking and selection", () => {
-  it("rejects broken facts and never lets a safe source copy count as a transformation", async () => {
+  it("rejects broken facts and scores a source copy as safe with no movement", async () => {
     const source = "Revenue rose 12% in 2025.";
     const [wrong, copy, moved] = await rankCandidates(source, ["Revenue rose 8% in 2025.", source, "In 2025, revenue rose by 12%."], undefined);
     expect(wrong?.valid).toBe(false);
-    expect(copy).toMatchObject({ valid: true, eligible: false, meaning: 100, fluency: 100, movement: 0 });
+    // A copy passes every gate. The pipeline, not the ranking, treats it as "close to source".
+    expect(copy).toMatchObject({ valid: true, eligible: true, meaning: 100, fluency: 100, movement: 0 });
     expect(copy!.diagnostics.tooLightReasons.length).toBeGreaterThan(0);
     expect(moved).toMatchObject({ valid: true, eligible: true });
     expect(transformationDepth(source, source).tooLight).toBe(true);
@@ -156,102 +195,137 @@ describe("candidate ranking and selection", () => {
     expect(clumsy?.warnings).toEqual(expect.arrayContaining([expect.stringContaining("apostrophe"), expect.stringContaining("conjunctions"), expect.stringContaining("filler")]));
   });
 
-  it("caps movement credit so ranking never prefers a rewrite for changing more", async () => {
-    const source = splitDraftIntoSections(BRIEFING_BENCHMARK)[2]!.body;
-    const [recast] = await rankCandidates(source, [recordedSections().get(source)!], fingerprint, deterministicStyleScorer, "formal");
-    const withoutMovement = .35 * recast!.style + .25 * recast!.meaning + .15 * recast!.fluency;
-    expect(recast!.total - withoutMovement).toBeLessThanOrEqual(25);
-    expect(recast!.total).toBeLessThanOrEqual(100);
+  it("gives movement no ranking credit, so a rewrite is never preferred for changing more", async () => {
+    expect(Object.keys(RANKING_WEIGHTS).sort()).toEqual(["fluency", "meaning", "style"]);
+    expect(RANKING_WEIGHTS.style + RANKING_WEIGHTS.meaning + RANKING_WEIGHTS.fluency).toBeCloseTo(1);
+    const source = "The board approved the plan in March, although two members asked for a longer review. Funding would follow in the next quarter if the audit is clean.";
+    const light = "In March the board approved the plan, although two members asked for a longer review. Funding would follow in the next quarter if the audit is clean.";
+    const heavy = "Although two members asked for a longer review, the board approved the plan in March. If the audit is clean, funding would follow in the next quarter.";
+    const [a, b] = await rankCandidates(source, [light, heavy], fingerprint, deterministicStyleScorer, "formal");
+    expect(b!.movement).toBeGreaterThan(a!.movement);
+    for (const score of [a!, b!]) expect(score.total).toBeCloseTo(RANKING_WEIGHTS.style * score.style + RANKING_WEIGHTS.meaning * score.meaning + RANKING_WEIGHTS.fluency * score.fluency, 2);
   });
 
   const entry = (attempt: string, overrides: Partial<CandidateScore> & { movementScore?: number }) => ({ attempt, score: { candidate: attempt, meaning: 100, style: 70, fluency: 100, movement: 40, total: 80, valid: true, eligible: true, warnings: [], corrections: [], ...overrides, diagnostics: { movementScore: overrides.movementScore ?? .4 } as CandidateScore["diagnostics"] } });
 
-  it("compares every attempt and keeps a better initial candidate over a weaker retry", () => {
-    expect(selectFromPool([entry("structural", { total: 82 }), entry("voice", { total: 78 }), entry("retry", { total: 74.7 })])).toMatchObject({ selected: { attempt: "structural" }, belowMovementFloor: false });
-    expect(selectFromPool([entry("structural", { total: 77.95 }), entry("retry", { total: 84 })]).selected?.attempt).toBe("retry");
+  it("compares every attempt on total, with no attempt given priority", () => {
+    expect(selectFromPool([entry("structural", { total: 82 }), entry("voice", { total: 78 }), entry("voice-repaired", { total: 74.7 })])).toMatchObject({ selected: { attempt: "structural" } });
+    expect(selectFromPool([entry("structural", { total: 77.95 }), entry("voice", { total: 84 })]).selected?.attempt).toBe("voice");
   });
 
-  it("never selects a too-light or unsafe candidate over an eligible one, whatever its total", () => {
-    const pool = [entry("structural", { total: 95, eligible: false, movementScore: .05 }), entry("voice", { total: -1, valid: false, eligible: false, movementScore: .7 }), entry("retry", { total: 71 })];
-    expect(selectFromPool(pool).selected?.attempt).toBe("retry");
+  it("never selects an unsafe or ineligible candidate over an eligible one, whatever its total or movement", () => {
+    const pool = [entry("structural", { total: 95, eligible: false, movementScore: .05 }), entry("voice", { total: -1, valid: false, eligible: false, movementScore: .7 }), entry("voice-repaired", { total: 71 })];
+    expect(selectFromPool(pool).selected?.attempt).toBe("voice-repaired");
   });
 
-  it("falls back to the safe candidate that moved furthest and flags it when none clears the floor", () => {
-    const pool = [entry("structural", { eligible: false, total: 79, movementScore: .22 }), entry("retry", { eligible: false, total: 81, movementScore: .12 }), entry("voice", { eligible: false, valid: false, total: -1, movementScore: .6 })];
-    expect(selectFromPool(pool)).toMatchObject({ selected: { attempt: "structural" }, belowMovementFloor: true });
-    expect(selectFromPool([entry("voice", { eligible: false, valid: false, total: -1 })])).toMatchObject({ selected: undefined, belowMovementFloor: true });
+  it("selects nothing when no candidate passes the gates, so the section keeps its source", () => {
+    const pool = [entry("structural", { eligible: false, total: 79, movementScore: .22 }), entry("voice", { eligible: false, valid: false, total: -1, movementScore: .6 })];
+    expect(selectFromPool(pool).selected).toBeUndefined();
+    expect(selectFromPool([]).selected).toBeUndefined();
   });
 });
 
 describe("section pipeline", () => {
   const section = "The demonstrator would take three validated technologies from prototype to certified product over 24 months. Exchange rate volatility is a third risk, because imported components are priced in US dollars.";
-  const rebuilt = ["Over 24 months, three validated technologies would be taken by the demonstrator from prototype to certified product.", "Because imported components are priced in US dollars, exchange rate volatility is a third risk."];
+  const rebuilt = ["Over 24 months, the demonstrator would take three validated technologies from prototype to certified product.", "Because imported components are priced in US dollars, exchange rate volatility is a third risk."];
 
-  it("adds the retry to the pool so initial and retry candidates compete", async () => {
-    const { ai, run } = fakeAi((passage) => passage, () => rebuilt.map((sentence, index) => `${index + 1}: ${sentence}`).join("\n"));
-    const result = await transformWithProfile(ai, section, profile, fingerprint);
-    const diagnostics = result.diagnostics.sections[0]!;
-    expect(diagnostics.attempts.map((attempt) => attempt.attempt)).toEqual(["structural", "voice", "retry"]);
-    expect(diagnostics.retryReasons).toEqual(["TOO_LIGHT"]);
-    expect(diagnostics.attempts[0]!.candidates[0]).toMatchObject({ valid: true, eligible: false, movement: 0 });
-    expect(diagnostics.selectedAttempt).toBe("retry");
-    expect(diagnostics.modelCalls).toBe(3);
-    expect(run).toHaveBeenCalledTimes(3);
-    expect(result.retried).toBe(true);
-    expect(result.transformed).toBe(rebuilt.join(" "));
-  });
-
-  it("skips the retry when an earlier candidate is already eligible", async () => {
+  it("checks the chosen rewrite for faithfulness and likeness before returning it", async () => {
     const { ai, run } = fakeAi(() => rebuilt.join(" "));
-    const result = await transformWithProfile(ai, section, profile, fingerprint);
-    expect(run).toHaveBeenCalledTimes(2);
-    expect(result.retried).toBe(false);
-    expect(result.diagnostics.sections[0]!.selectedAttempt).toBe("structural");
-  });
-
-  it("splices only rebuilt sentences that are safe and no longer near copies", () => {
-    const stuck = section.split(/(?<=\.)\s+/);
-    const spliced = spliceRecastSentences(section, stuck, new Map([[0, rebuilt[0]!.replace("24 months", "18 months")], [1, rebuilt[1]!]]));
-    expect(spliced).toBe(`${stuck[0]} ${rebuilt[1]}`);
-    expect(spliceRecastSentences(section, stuck, new Map([[0, stuck[0]!], [1, stuck[1]!.replace("is a third risk", "remains a third risk")]]))).toBeUndefined();
+    const result = await transformWithProfile(ai, section, profile, fingerprint, first);
+    const diagnostics = result.diagnostics.sections[0]!;
+    expect(result.transformed).toBe(rebuilt.join(" "));
+    expect(diagnostics.attempts.map((attempt) => attempt.attempt)).toEqual(["structural", "voice"]);
+    expect(diagnostics).toMatchObject({ outcome: "transformed", selectedAttempt: "structural", modelCalls: 4 });
+    expect(result.sections[0]).toMatchObject({ faithfulness: { status: "checked", flagged: 0, revertedSentences: 0 }, styleJudge: { winner: "candidate", confidence: .8 }, wordCount: 30, outputWordCount: 30 });
+    // Two generation passes, then one faithfulness call and one style call: never more than two extra calls.
+    expect([callsFor(run, "PASS 1"), callsFor(run, "PASS 2"), callsFor(run, "FAITHFULNESS CHECK"), callsFor(run, "STYLE JUDGE")]).toEqual([1, 1, 1, 1]);
   });
 
   it("repairs an unsafe recast by reverting only the offending sentence, without another model call", async () => {
     const third = "Budget lines for tooling should be held in a hard currency account, and procurement should be scheduled early in each phase.";
     const thirdRebuilt = "Procurement should be scheduled early in each phase, and budget lines for tooling should be held in a hard currency account.";
-    const unsafe = `${rebuilt[0]!.replace("would be taken", "will be taken")} ${rebuilt[1]} ${thirdRebuilt}`;
+    const unsafe = `${rebuilt[0]!.replace("would take", "will take")} ${rebuilt[1]} ${thirdRebuilt}`;
     const { ai, run } = fakeAi(() => unsafe);
-    const result = await transformWithProfile(ai, `${section} ${third}`, profile, fingerprint);
+    const result = await transformWithProfile(ai, `${section} ${third}`, profile, fingerprint, first);
     const diagnostics = result.diagnostics.sections[0]!;
     expect(diagnostics.attempts.map((attempt) => attempt.attempt)).toEqual(["structural", "structural-repaired", "voice"]);
     expect(diagnostics.attempts[0]!.candidates[0]).toMatchObject({ valid: false, total: -1 });
     expect(diagnostics.selectedAttempt).toBe("structural-repaired");
     expect(result.transformed).toBe(`The demonstrator would take three validated technologies from prototype to certified product over 24 months. ${rebuilt[1]} ${thirdRebuilt}`);
-    expect(run).toHaveBeenCalledTimes(2);
+    expect(callsFor(run, "PASS")).toBe(2);
   });
 
-  // Until December 2026 this case threw TRANSFORMATION_TOO_LIGHT and the writer
-  // got nothing. A near-copy is now returned and flagged. It is still never
-  // reported as a transformation, and still logs no draft text.
-  it("flags a result as too light when the model only returns the source, and logs no draft text", async () => {
-    const warnings = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const { ai } = fakeAi((passage) => passage);
-    const result = await transformWithProfile(ai, section, profile, fingerprint);
-    expect(result.belowMovementFloor).toBe(true);
+  it("reverts the sentences the faithfulness judge flags and keeps the rest", async () => {
+    const { ai } = fakeAi(() => rebuilt.join(" "), { faithfulness: () => '{"flags":[{"output":2,"source":2,"kind":"cause_condition_qualifier"}]}' });
+    const result = await transformWithProfile(ai, section, profile, fingerprint, first);
+    expect(result.transformed).toBe(`${rebuilt[0]} Exchange rate volatility is a third risk, because imported components are priced in US dollars.`);
+    expect(result.sections[0]).toMatchObject({ outcome: "transformed", faithfulness: { status: "checked", flagged: 1, revertedSentences: 1, kinds: ["cause_condition_qualifier"] } });
+    expect(result.diagnostics.sections[0]!.selectedAttempt).toBe("faithfulness-repaired");
+  });
+
+  it("returns the source, marked close to source, when every changed sentence is flagged", async () => {
+    const { ai, run } = fakeAi(() => rebuilt.join(" "), { faithfulness: () => '{"flags":[{"output":1,"kind":"agent"},{"output":2,"kind":"new_assertion"}]}' });
+    const result = await transformWithProfile(ai, section, profile, fingerprint, first);
     expect(result.transformed).toBe(section);
-    expect(result.sections[0]).toMatchObject({ outcome: "below_movement_floor" });
-    expect(result.diagnostics.movement.tooLightReasons.length).toBeGreaterThan(0);
-    const logged = warnings.mock.calls.map((call) => String(call[0])).join("\n");
-    expect(logged).toContain("TRANSFORMATION_TOO_LIGHT");
+    expect(result.sections[0]).toMatchObject({ outcome: "close_to_source", closeReason: "FAITHFULNESS_REVERTED", faithfulness: { flagged: 2, revertedSentences: 2 } });
+    expect(callsFor(run, "STYLE JUDGE")).toBe(0);
+  });
+
+  it("keeps the deterministic gates and marks the section unchecked when the judge fails or cannot be read", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    for (const reply of ["I could not find any problems with this rewrite.", "", '{"flags": "none"}']) {
+      const { ai } = fakeAi(() => rebuilt.join(" "), { faithfulness: () => reply });
+      const result = await transformWithProfile(ai, section, profile, fingerprint, first);
+      expect(result.transformed).toBe(rebuilt.join(" "));
+      expect(result.sections[0]).toMatchObject({ outcome: "transformed", faithfulness: { status: "unchecked", flagged: 0 } });
+      expect(result.scores[0]!.valid).toBe(true);
+    }
+  });
+
+  it("returns the source when the style judge clearly finds it closer to the writer", async () => {
+    // With `first`, text A is the rewrite, so "B" is a vote for the source.
+    const clear = await transformWithProfile(fakeAi(() => rebuilt.join(" "), { style: () => '{"closer":"B","confidence":0.9}' }).ai, section, profile, fingerprint, first);
+    expect(clear.transformed).toBe(section);
+    expect(clear.sections[0]).toMatchObject({ outcome: "close_to_source", closeReason: "STYLE_JUDGE", styleJudge: { winner: "source", confidence: .9 } });
+    expect(clear.closeToSource).toBe(true);
+    const unsure = await transformWithProfile(fakeAi(() => rebuilt.join(" "), { style: () => '{"closer":"B","confidence":0.55}' }).ai, section, profile, fingerprint, first);
+    expect(unsure.transformed).toBe(rebuilt.join(" "));
+    expect(unsure.sections[0]).toMatchObject({ outcome: "transformed", styleJudge: { winner: "source", confidence: .55 } });
+  });
+
+  it("shows the style judge the two texts unlabelled and in random order", async () => {
+    const seen: string[] = [];
+    const judge = (prompt: string) => { seen.push(prompt); return '{"closer":"A","confidence":0.8}'; };
+    const asA = await transformWithProfile(fakeAi(() => rebuilt.join(" "), { style: judge }).ai, section, profile, fingerprint, { random: () => .1 });
+    const asB = await transformWithProfile(fakeAi(() => rebuilt.join(" "), { style: judge }).ai, section, profile, fingerprint, { random: () => .9 });
+    expect(tagged(seen[0]!, "text_a")).toBe(rebuilt.join(" "));
+    expect(tagged(seen[1]!, "text_a")).toBe(section);
+    expect(asA.sections[0]!.styleJudge!.winner).toBe("candidate");
+    expect(asB.sections[0]!.styleJudge!.winner).toBe("source");
+    for (const prompt of seen) expect(prompt).not.toMatch(/rewrite|original|source|candidate/i);
+  });
+
+  // Until December 2026 a rewrite that stayed at the source threw
+  // TRANSFORMATION_TOO_LIGHT. It is now a result: the writer would not change it.
+  it("returns a verbatim candidate as close to source, without judge calls, and logs no draft text", async () => {
+    const logs = [vi.spyOn(console, "warn").mockImplementation(() => undefined), vi.spyOn(console, "error").mockImplementation(() => undefined), vi.spyOn(console, "log").mockImplementation(() => undefined)];
+    const { ai, run } = fakeAi((passage) => passage);
+    const result = await transformWithProfile(ai, section, profile, fingerprint, first);
+    expect(result.transformed).toBe(section);
+    expect(result.closeToSource).toBe(true);
+    expect(result.sections[0]).toMatchObject({ outcome: "close_to_source", closeReason: "VERBATIM", modelCalls: 2 });
+    expect(run).toHaveBeenCalledTimes(2);
+    const logged = logs.flatMap((log) => log.mock.calls.map((call) => String(call[0]))).join("\n");
     expect(logged).not.toContain("demonstrator");
     expect(logged).not.toContain("US dollars");
   });
 
-  it("builds the audit from measurement rather than asking for a harder rewrite", () => {
-    const findings = auditFindings(section, section, fingerprint);
-    expect(findings.join(" ")).toContain("2 sentences still follow the source almost word for word");
-    expect(findings.join(" ")).toContain("open with the same words");
-    expect(auditFindings(section, rebuilt.join(" "), fingerprint).join(" ")).not.toContain("almost word for word");
+  it("audits a draft against the writer's habits, not against its distance from the source", () => {
+    expect(auditFindings(section, section, fingerprint).join(" ")).not.toMatch(/word for word|same words/);
+    const passive = "Three validated technologies would be taken by the demonstrator from prototype to certified product over 24 months. Exchange rate volatility is a third risk, because imported components are priced in US dollars.";
+    expect(auditFindings(section, passive, fingerprint).join(" ")).toContain("1 sentence was turned into the passive");
+    const padded = `${section} This matters a great deal for the whole of the programme and for everyone involved in it.`;
+    expect(auditFindings(section, padded, fingerprint).join(" ")).toMatch(/has \d+ words against the original 30/);
   });
 });
 
@@ -270,7 +344,7 @@ describe("long structured documents", () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const { ai, run } = replayBenchmark();
-    const result = await transformWithProfile(ai, BRIEFING_BENCHMARK, profile, fingerprint);
+    const result = await transformWithProfile(ai, BRIEFING_BENCHMARK, profile, fingerprint, first);
     const output = result.transformed;
 
     // Sections and headings survive, in order.
@@ -294,20 +368,21 @@ describe("long structured documents", () => {
     expect(result.scores.every((score) => score.valid)).toBe(true);
     expect(result.diagnostics.globalValidation).toMatchObject({ protectedFactFailures: 0, hardFailures: 0 });
 
-    // Movement against the diagnostic baseline (retention 88.6% initial, 75% retry).
+    // Movement is reported as a diagnostic. The recorded output was written
+    // when difference from the source was the goal, and most of it is passive
+    // inversion, which the form gates now send back to the source wording.
     const movement = result.diagnostics.movement;
-    expect(movement.sentenceRetention).toBeLessThan(.5);
-    expect(movement.exactSentenceRetention).toBeLessThan(.35);
-    expect(movement.boundaryChange).toBeGreaterThan(.15);
-    expect(movement.openingChange).toBeGreaterThan(.5);
-    expect(movement.structuralScore).toBeGreaterThan(.25);
-    expect(movement.movementScore).toBeGreaterThanOrEqual(.3);
-    expect(movement.tooLightReasons).toEqual([]);
+    expect(movement.movementScore).toBeGreaterThanOrEqual(0);
+    expect(movement.movementScore).toBeLessThanOrEqual(1);
     expect(measureMovement(BRIEFING_BENCHMARK, BRIEFING_BENCHMARK).movementScore).toBe(0);
+    // Voice and length stay with the source and the writer.
+    const passive = result.diagnostics.passive;
+    expect(passive.output).toBeLessThanOrEqual(Math.max(passive.source, passive.writer ?? 0) + .1);
+    for (const section of result.sections) expect(Math.abs(section.outputWordCount - section.wordCount)).toBeLessThanOrEqual(Math.max(4, Math.round(section.wordCount * .12)));
 
     // One bounded pass structure: never three whole-document rewrites in one call.
     expect(result.diagnostics.modelCalls).toBe(run.mock.calls.length);
-    expect(run.mock.calls.length).toBeLessThanOrEqual(6 * 3);
+    expect(run.mock.calls.length).toBeLessThanOrEqual(6 * 4);
     for (const [, options] of run.mock.calls) expect(promptOf(options).split(/\s+/).length).toBeLessThan(2500);
     expect(log).not.toHaveBeenCalled();
     expect(errors).not.toHaveBeenCalled();

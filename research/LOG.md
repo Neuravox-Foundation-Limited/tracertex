@@ -103,3 +103,46 @@ Entries up to and including the first real-document run were reconstructed on 1 
 - Hypothesis: with the connection restored, a push to `main` builds and deploys.
 - Metrics: "Workers Builds: tracertext" check completed with success on 7abfef8. Signed out, the site root, `/api/health` and `/api/profile` each answer 302 to the Access login.
 - Outcome: passed. The fix is in production. The signed-in run on the real document with the owner's real profile is still to be done and will get its own entry and run file.
+
+## 2026-12-01 · Production run with the real profile on the real-document fix
+
+- Commit: 7abfef8. Worker version: 957934f4 or its rebuild 253927a6 (same code). Run file: `runs/2026-12-01-production-real-note-real-profile.json`.
+- Change: none. The owner ran the real 1,050 word note in production with the real profile (version 6) and fingerprint (version 2).
+- Hypothesis: with the pipeline working, the output is a usable rewrite in the writer's style.
+- Metrics: HTTP 200, 35 seconds, 17 model calls, 1,107 words out. Movement 0.343, structural 0.326, sentence retention 0.452. Three sections transformed and three below the movement floor. Meaning scored 100 in five of six sections.
+- Human reading: failed. The output was mechanically different, less readable than the source, and did not read like a particular writer. Four cheap moves carried the movement: passive inversion in most sentences, reordered list items, labelled imperative items turned into descriptive passives, and comma lists turned into "and" chains. At least six meaning changes sat in sections that scored meaning 100.
+- Outcome: the pipeline works and the objective was wrong. The engine was rewarded for difference from the source, and it produced difference.
+
+## 2026-12-01 · Likeness and faithfulness replace movement as the objective
+
+- Commit: this commit and the ones around it (parent 41be9c6). Hashes and Worker version are in the deploy entry that follows.
+- Change:
+  - Prompts: the rule that every sentence must be rebuilt is gone, and so is voice change as an operation. A sentence changes only where the writer's examples show a different way of building it. The model is told the writer's measured passive share, the passage's length, and which paragraphs are labelled items or instructions.
+  - Form gates: passive share above both the source and the writer by more than 0.1, reordered list items, comma lists turned into conjunction chains, lost labels, lost imperatives, changed paragraph count, and length outside about a tenth of the source. A created contrast word joins the existing created-cause gate.
+  - Ranking: style 0.45, meaning 0.35, fluency 0.20. Movement is reported and has no weight. The corrective pass that rebuilt sentences for not having moved is removed.
+  - Faithfulness judge: one model call per section, flagged sentences reverted, deterministic recheck. A failed or unreadable reply marks the section unchecked.
+  - Style judge: one blind model comparison per section against the writer's examples. A clear win for the source returns the source.
+  - Evidence: up to about 600 words of the writer per request, from every eligible session and every pasted sample, register first. Writing samples can be added on the Profile page (migration 0004). Calibration text held only in the original browser is uploaded once. The rhetorical summary is rebuilt when the corpus grows by a quarter or 200 words.
+  - Outcomes are now transformed, close to source, kept as source and preserved.
+- Hypothesis: the cheap moves came from the objective. With difference no longer rewarded, form gated, and meaning read by a model, the output stays faithful and readable, and changes less.
+- Metrics, private real note, local runs against Workers AI, stand-in fingerprint from about 450 words of sample writing (writer passive share 0.125):
+  - Single-break form: HTTP 200, 35.9 seconds, 23 model calls, 388 neurons, 1,058 words out against 1,050. Passive share 0.048 in the source and 0.057 in the output. Four sections transformed and two close to source (one by the style judge, one because its only changed sentence was flagged). Faithfulness: 5 sentences flagged across three sections, 4 reverted. Movement 0.129, sentence retention 0.810. Run file: `runs/2026-12-01-local-task2-real-note-single-breaks.json`.
+  - Blank-line form: HTTP 200, 19.3 seconds, 23 calls, 413 neurons, 1,057 words out. Passive share 0.058. Five sections transformed and one close to source. Faithfulness: 7 flagged, 5 reverted. Movement 0.143, sentence retention 0.786. Run file: `runs/2026-12-01-local-task2-real-note-blank-lines.json`.
+  - Against the production run on the old objective: output length fell from 105% of the source to 101%, sentence retention rose from 0.452 to about 0.8, and movement fell from 0.343 to about 0.13.
+  - Residual faithfulness flags, counted by running the judge again over the final output: 0.
+  - Six invented slips of the shapes the human reader found: the deterministic gates catch 3 on their own (agent swapped by a passive, added cause, fused label). The faithfulness judge caught 6 of 6 in a live call and did not flag the faithful control sentence.
+  - Tests: 155 passing (100 before). Tests that encoded movement as a goal were rewritten to the new contract.
+- Human reading (the engineer, of the single-break output): about as readable as the source and in places easier, because long sentences joined by "while" are split in two. No passive flips, no reordered lists, labels and instructions intact. The imprint of the writer is light: mostly shorter sentences, which is what the stand-in samples measure. Three small shifts remain that no check caught: "but" became "although" in one sentence, "Meanwhile" was added in one, and a "By week" time frame was moved to the end of a sentence and then detached from the clause that followed.
+- Outcome: passed on faithfulness and readability. Likeness to the real writer is untested until the run is repeated in production with the real profile and more of the writer's formal prose.
+
+## 2026-12-01 · Model comparison on the real note
+
+- Commit: working tree of the entry above. No engine change.
+- Change: the same pipeline run with three models. The Workers AI pricing page, read on 1 December 2026, has 74 priced model entries and a free allocation of 10,000 neurons a day. Nine models need a paid billing method and were excluded. Two listed candidates could not be run: `nemotron-3-120b-a12b` returned a deprecation error dated 20 November 2026, and `kimi-k2.5` resolved to a deprecated model.
+- Hypothesis: a larger model is clearly more faithful and closer to the writer.
+- Metrics, single-break form, same stand-in fingerprint:
+  - `@cf/google/gemma-4-26b-a4b-it`: 16.2 seconds, 23 calls, 412 neurons, 1,054 words out, 4 transformed and 2 close to source, movement 0.135. Residual flags under the fixed judge: 0.
+  - `@cf/qwen/qwen3.8-27b`: 38.5 seconds, 22 calls, 2,130 neurons, 1,052 words out, 5 transformed and 1 verbatim, movement 0.224. One faithfulness reply and one style judge reply could not be read. It merged paragraphs in one section. Residual flags under the fixed judge: 11.
+  - `@cf/openai/gpt-oss-120b` with low reasoning effort and 1,500 extra tokens per call: 33.7 seconds, 24 calls, 2,028 neurons, 1,050 words out, 2 transformed and 4 close to source by its own style judge, movement 0.065. It replaced ordinary hyphens with non-breaking ones. Residual flags under the fixed judge: 8. Without the extra tokens its replies were empty, because reasoning used the whole limit.
+  - The fixed judge was Gemma, which caught 6 of 6 invented slips. Qwen also caught 6 of 6 as a judge.
+- Outcome: no switch. Neither candidate was clearly better on faithfulness or likeness, each cost about five times the neurons, and each took about twice as long. Most residual flags on the candidates were "dropped", raised where a "while" clause was split into its own sentence, so the gap is partly the judge's strictness about that one construction. Run files: `runs/2026-12-01-local-task2-model-*.json`.

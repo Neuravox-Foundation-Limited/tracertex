@@ -40,7 +40,11 @@ describe("semantic and register safety", () => {
   it("rejects an exchanged subject and object around the same verb", () => {
     const source = "Approximately 45% of this amount would support tooling and design work.";
     expect(valid(source, "Tooling and design work would support approximately 45% of this amount.")).toBe(false);
-    expect(valid(source, "Tooling and design work would be supported by approximately 45% of this amount.")).toBe(true);
+    // The passive with the same actor keeps who does what. It passes the meaning
+    // checks, and is allowed only for a writer who writes that way.
+    const passive = "Tooling and design work would be supported by approximately 45% of this amount.";
+    expect(assessSafety(source, passive, { writerPassiveShare: 1 })).toMatchObject({ valid: true, semanticHardFailures: 0 });
+    expect(assessSafety(source, passive)).toMatchObject({ valid: false, semanticHardFailures: 0, formViolations: 1 });
   });
 
   it("protects numbers, dates, currency, citations, URLs and proper names", () => {
@@ -84,13 +88,13 @@ describe("minimal reversion repair", () => {
   const source = "The demonstrator would take three validated technologies from prototype to certified product over 24 months. It should be funded only if at least one manufacturer commits to the work. Exchange rate volatility is a third risk, because imported components are priced in US dollars.";
 
   it("reverts only the sentence that changed a claim and keeps the rest of the recast", () => {
-    const candidate = "Over 24 months, three validated technologies would be taken by the demonstrator from prototype to certified product. Funding should be provided if at least one manufacturer commits to the work. Because imported components are priced in US dollars, exchange rate volatility is a third risk.";
+    const candidate = "Over 24 months, the demonstrator would take three validated technologies from prototype to certified product. Funding should be provided if at least one manufacturer commits to the work. Because imported components are priced in US dollars, exchange rate volatility is a third risk.";
     expect(assessSafety(source, candidate).valid).toBe(false);
     const repaired = repairBySentenceReversion(source, candidate)!;
     expect(repaired.revertedSentences).toBe(1);
     expect(assessSafety(source, repaired.text).valid).toBe(true);
     expect(repaired.text).toContain("It should be funded only if at least one manufacturer commits to the work.");
-    expect(repaired.text).toContain("Over 24 months, three validated technologies would be taken");
+    expect(repaired.text).toContain("Over 24 months, the demonstrator would take three validated technologies");
     expect(repaired.text).toContain("Because imported components are priced in US dollars");
   });
 

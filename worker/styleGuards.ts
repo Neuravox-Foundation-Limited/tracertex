@@ -1,5 +1,6 @@
 import { compareProtectedFacts } from "../src/validation/compareProtectedFacts";
 import { extractProtectedFacts } from "../src/validation/extractProtectedFacts";
+import { assessForm, type VoiceComparison } from "./styleForm";
 
 /**
  * Semantic and register safety. These checks decide whether a candidate may be
@@ -38,8 +39,10 @@ const LIMITERS = /\b(?:only|at least|at most|no later than|no more than|no fewer
 const SEQUENCE_MARKERS = /\b(?:first|second|third|fourth|fifth|finally|lastly)\b/gi;
 const CAUSAL_LINKS = /\b(?:because|therefore|thus|hence|consequently|as a result|due to|owing to|given that|so that|leads? to|results? in|caus(?:e|es|ed|ing))\b|\bsince\b(?!\s+\d)|(?:[,;]\s+|^|[.!?]\s+)so\b(?!\s+that)/gim;
 
+const CONTRAST_LINKS = /\b(?:however|although|though|but|yet|whereas|nevertheless|nonetheless|despite|in contrast|on the other hand|instead)\b/gi;
+
 /**
- * Conditions, enumeration and cause. A limiter or sequence marker may repeat
+ * Conditions, enumeration, cause and contrast. A limiter or sequence marker may repeat
  * when a sentence is split but may not vanish; a causal link may not be
  * created, and at most one may be absorbed by restructuring.
  */
@@ -51,6 +54,9 @@ export function markerChanges(input: string, output: string): string[] {
   const sourceCausal = count(input, CAUSAL_LINKS); const targetCausal = count(output, CAUSAL_LINKS);
   if (targetCausal > sourceCausal) reasons.push(`A cause-and-effect link was created that the source does not state. The source has ${sourceCausal} (${listed(CAUSAL_LINKS) || "none"}). Remove every "because", "since", "so" or "therefore" that joins points the source merely places side by side.`);
   else if (targetCausal < sourceCausal - 1) reasons.push(`Cause-and-effect links were lost. The source states ${sourceCausal}: ${listed(CAUSAL_LINKS)}. Keep each one.`);
+  // Setting two points against each other is a claim about how they relate.
+  const sourceContrast = count(input, CONTRAST_LINKS);
+  if (count(output, CONTRAST_LINKS) > sourceContrast) reasons.push(`A contrast was created that the source does not state. The source has ${sourceContrast} (${listed(CONTRAST_LINKS) || "none"}). Remove every "however", "although", "but" or "yet" placed between points the source merely sets side by side.`);
   return reasons;
 }
 
@@ -261,6 +267,9 @@ export interface SafetyReport {
   protectedTermFailures: number;
   registerViolations: number;
   semanticHardFailures: number;
+  /** Voice, list order, conjunction chains, labels, mood and length. */
+  formViolations: number;
+  voice: VoiceComparison;
   contentCoverage: number;
   /** User-facing review notes. May quote the draft, so they are returned to the writer but never logged. */
   warnings: string[];
@@ -268,7 +277,10 @@ export interface SafetyReport {
   corrections: string[];
 }
 
-export function assessSafety(input: string, output: string): SafetyReport {
+export interface SafetyOptions { /** The writer's measured share of passive sentences. */ writerPassiveShare?: number }
+
+export function assessSafety(input: string, output: string, options: SafetyOptions = {}): SafetyReport {
+  const form = assessForm(input, output, options.writerPassiveShare);
   const facts = compareProtectedFacts(input, output);
   const guardrails = authorshipGuardrails(input, output);
   const missingTerms = missingProtectedTerms(input, output);
@@ -277,6 +289,7 @@ export function assessSafety(input: string, output: string): SafetyReport {
   const sourceWords = words(input); const lengthRatio = words(output) / Math.max(1, sourceWords);
   // Very short passages legitimately change length a lot; longer ones do not
   // lose a third of their words or grow by half without dropping or inventing content.
+  // The form gates hold length to about a tenth. This older bound stays as the semantic one.
   const lengthDrift = sourceWords >= 20 && (lengthRatio < .65 || lengthRatio > 1.5);
   const drift = sourceWords >= 20 && coverage < MIN_CONTENT_COVERAGE;
   const semanticHardFailures = [guardrails.stance, guardrails.negation, lengthDrift, drift].filter(Boolean).length + markers.length;
@@ -287,6 +300,7 @@ export function assessSafety(input: string, output: string): SafetyReport {
     ...markers,
     lengthDrift ? "Output length differs too much from the source to have kept the same content." : undefined,
     drift ? "Output no longer covers enough of the source's content." : undefined,
+    ...form.warnings,
   ].filter((warning): warning is string => Boolean(warning));
   const corrections = [
     ...facts.warnings.map((warning) => warning.kind === "added" ? `Remove “${warning.output}”: it is not in the source.` : `Restore “${warning.input}” exactly as written in the source.`),
@@ -297,8 +311,9 @@ export function assessSafety(input: string, output: string): SafetyReport {
     guardrails.negation ? "A negation was dropped or added. Every negated statement in the source stays negated, and nothing else becomes negated." : undefined,
     lengthDrift ? (lengthRatio < 1 ? "Content was dropped: carry every point of the source." : "Content was added: say only what the source says.") : undefined,
     drift ? "Too much of the source's subject matter is gone: keep its terminology and every point it makes." : undefined,
+    ...form.corrections,
   ].filter((note): note is string => Boolean(note));
-  return { valid: facts.valid && missingTerms.length === 0 && !guardrails.firstPerson && semanticHardFailures === 0, protectedFactFailures: facts.warnings.length, protectedTermFailures: missingTerms.length, registerViolations: guardrails.firstPerson ? 1 : 0, semanticHardFailures, contentCoverage: coverage, warnings, corrections };
+  return { valid: facts.valid && missingTerms.length === 0 && !guardrails.firstPerson && semanticHardFailures === 0 && form.violations === 0, protectedFactFailures: facts.warnings.length, protectedTermFailures: missingTerms.length, registerViolations: guardrails.firstPerson ? 1 : 0, semanticHardFailures, formViolations: form.violations, voice: form.voice, contentCoverage: coverage, warnings, corrections };
 }
 
 export function fluencyPenalty(candidate: string): { score: number; warnings: string[] } {

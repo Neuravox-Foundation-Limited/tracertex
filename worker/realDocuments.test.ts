@@ -29,15 +29,13 @@ const wordCount = (text: string) => text.trim().split(/\s+/).filter(Boolean).len
 /** Moves the first sentence of each multi-sentence paragraph to its end: a real change that alters no claim. */
 const rotate = (passage: string) => passage.split("\n\n").map((paragraph) => { const sentences = paragraph.split(/(?<=[.!?])\s+/); return sentences.length > 1 ? [...sentences.slice(1), sentences[0]!].join(" ") : paragraph; }).join("\n\n");
 
+/** The model stand-in. The faithfulness judge finds nothing and the style judge prefers text A, which `first` makes the rewrite. */
+const answer = (prompt: string, structural: (passage: string) => string) => prompt.startsWith("PASS 1") ? structural(tagged(prompt, "passage")) : prompt.startsWith("PASS 2") ? tagged(prompt, "current_draft") : prompt.startsWith("FAITHFULNESS CHECK") ? '{"flags":[]}' : prompt.startsWith("STYLE JUDGE") ? '{"closer":"A","confidence":0.8}' : "";
 function fakeAi(structural: (passage: string) => string) {
-  const run = vi.fn(async (_model: string, options: unknown) => {
-    const prompt = promptOf(options);
-    if (prompt.startsWith("PASS 1")) return { response: structural(tagged(prompt, "passage")) };
-    if (prompt.startsWith("PASS 2")) return { response: tagged(prompt, "current_draft") };
-    return { response: tagged(prompt, "sentences") };
-  });
+  const run = vi.fn(async (_model: string, options: unknown) => ({ response: answer(promptOf(options), structural) }));
   return { ai: { run } as unknown as Ai, run };
 }
+const candidateFirst = { random: () => 0 };
 
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -106,13 +104,13 @@ describe("defect 4: reference lists and memo headers are preserved without a mod
   it("sends neither to the model and returns both verbatim", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const { ai, run } = fakeAi(rotate);
-    const result = await transformWithProfile(ai, MEMO_BLANK_LINES, profile, fingerprint);
+    const result = await transformWithProfile(ai, MEMO_BLANK_LINES, profile, fingerprint, candidateFirst);
     expect(result.transformed.startsWith(`${MEMO_HEADER}\n\n1. Options on the table\n\n`)).toBe(true);
     expect(result.transformed.endsWith(MEMO_REFERENCES)).toBe(true);
     const prompts = run.mock.calls.map(([, options]) => promptOf(options)).join("\n");
     for (const preserved of ["Programme Director", "Technical Adviser", "Okonjo", "Journal of Urban Water Systems", "Founding Statement"]) expect(prompts, preserved).not.toContain(preserved);
     expect(result.sections.filter((section) => section.outcome === "preserved").map((section) => section.modelCalls)).toEqual([0, 0]);
-    expect(run.mock.calls.length).toBeLessThanOrEqual(6 * 3);
+    expect(run.mock.calls.length).toBeLessThanOrEqual(6 * 4);
   });
 });
 
@@ -137,7 +135,7 @@ describe("defect 5: sectioning does not depend on blank lines", () => {
   it.each([["blank lines", MEMO_BLANK_LINES, "\n\n"], ["single line breaks", MEMO_SINGLE_BREAKS, "\n"]])("returns the output in the writer's own line-break convention (%s)", async (_name, memo, paragraphBreak) => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const { ai } = fakeAi(rotate);
-    const result = await transformWithProfile(ai, memo, profile, fingerprint);
+    const result = await transformWithProfile(ai, memo, profile, fingerprint, candidateFirst);
     expect(result.transformed).not.toBe(memo);
     expect(result.transformed.includes("\n\n")).toBe(paragraphBreak === "\n\n");
     expect(result.transformed.split(paragraphBreak)).toHaveLength(memo.split(paragraphBreak).length);
@@ -160,7 +158,7 @@ describe("defect 6: failure is no longer all or nothing", () => {
   // only the whole document can see it. A rewrite that moves the day and year
   // away from the start of the body passes its own section and breaks the date.
   const first = "The demonstrator would take three validated technologies from prototype to certified product over 24 months. Exchange rate volatility is a third risk, because imported components are priced in US dollars.";
-  const firstRebuilt = "Over 24 months, three validated technologies would be taken by the demonstrator from prototype to certified product. Because imported components are priced in US dollars, exchange rate volatility is a third risk.";
+  const firstRebuilt = "Over 24 months, the demonstrator would take three validated technologies from prototype to certified product. Because imported components are priced in US dollars, exchange rate volatility is a third risk.";
   const second = "14, 2026 is the date on which the review board meets. The board then reports to the steering group within one week.";
   const secondRebuilt = "The review board meets on the date 14, 2026. Within one week the board then reports to the steering group.";
   const document = `Delivery plan\n\n${first}\n\nBoard review: May\n\n${second}`;
@@ -169,7 +167,7 @@ describe("defect 6: failure is no longer all or nothing", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const { ai } = fakeAi((passage) => passage === first ? firstRebuilt : passage === second ? secondRebuilt : passage);
-    const result = await transformWithProfile(ai, document, profile, fingerprint);
+    const result = await transformWithProfile(ai, document, profile, fingerprint, candidateFirst);
     expect(result.transformed).toBe(`Delivery plan\n\n${firstRebuilt}\n\nBoard review: May\n\n${second}`);
     expect(result.sections.map((section) => section.outcome)).toEqual(["transformed", "kept_as_source"]);
     expect(result.sections[1]).toMatchObject({ index: 1, hasHeading: true, keptReason: "GLOBAL_VALIDATION", wordCount: wordCount(second) });
@@ -182,12 +180,12 @@ describe("defect 6: failure is no longer all or nothing", () => {
     for (const word of ["demonstrator", "review board", "steering"]) expect(logged).not.toContain(word);
   });
 
-  it("returns a document that stayed below the movement floor, flagged, instead of failing", async () => {
+  it("returns a document the model left as written, marked close to source, instead of failing", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const result = await transformWithProfile(fakeAi((passage) => passage).ai, MEMO_BLANK_LINES, profile, fingerprint);
-    expect(result.belowMovementFloor).toBe(true);
+    expect(result.closeToSource).toBe(true);
     expect(result.transformed).toBe(MEMO_BLANK_LINES);
-    expect(result.sections.map((section) => section.outcome)).toEqual(["preserved", ...Array<string>(6).fill("below_movement_floor"), "preserved"]);
+    expect(result.sections.map((section) => section.outcome)).toEqual(["preserved", ...Array<string>(6).fill("close_to_source"), "preserved"]);
   });
 
   it("keeps a section as source when the model stalls on it, and still returns the others", async () => {
@@ -197,21 +195,21 @@ describe("defect 6: failure is no longer all or nothing", () => {
     const run = vi.fn(async (_model: string, options: unknown) => {
       const prompt = promptOf(options);
       if (prompt.includes(stalled.slice(0, 60))) throw new Error("MODEL_CALL_TIMEOUT");
-      return { response: prompt.startsWith("PASS 1") ? rotate(tagged(prompt, "passage")) : prompt.startsWith("PASS 2") ? tagged(prompt, "current_draft") : tagged(prompt, "sentences") };
+      return { response: answer(prompt, rotate) };
     });
     const result = await transformWithProfile({ run } as unknown as Ai, MEMO_BLANK_LINES, profile, fingerprint);
     expect(result.sections[2]).toMatchObject({ outcome: "kept_as_source", keptReason: "NO_MODEL_OUTPUT" });
     expect(result.transformed).toContain(stalled);
-    expect(result.sections.filter((section) => section.outcome === "kept_as_source")).toHaveLength(1);
+    expect(result.sections.filter((section) => section.keptReason === "NO_MODEL_OUTPUT")).toHaveLength(1);
     expect(result.transformed).not.toBe(MEMO_BLANK_LINES);
   });
 
   it("reports metadata for every section and no text", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const result = await transformWithProfile(fakeAi(rotate).ai, MEMO_SINGLE_BREAKS, profile, fingerprint);
+    const result = await transformWithProfile(fakeAi(rotate).ai, MEMO_SINGLE_BREAKS, profile, fingerprint, candidateFirst);
     expect(result.sections.map((section) => section.index)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
     expect(result.sections.map((section) => section.hasHeading)).toEqual([false, true, true, true, true, true, true, true]);
-    for (const section of result.sections) expect(Object.keys(section).every((key) => ["index", "hasHeading", "wordCount", "outcome", "keptReason", "modelCalls", "scores"].includes(key))).toBe(true);
+    for (const section of result.sections) expect(Object.keys(section).every((key) => ["index", "hasHeading", "wordCount", "outputWordCount", "outcome", "keptReason", "closeReason", "modelCalls", "scores", "passive", "faithfulness", "styleJudge"].includes(key))).toBe(true);
     const serialised = JSON.stringify(result.sections);
     for (const word of ["Tavira", "leak", "WRF", "Okonjo"]) expect(serialised).not.toContain(word);
   });

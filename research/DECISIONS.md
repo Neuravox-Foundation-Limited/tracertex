@@ -67,3 +67,39 @@ Why: typing-process signals include timing (pauses, bursts, inter-key intervals)
 Decision: no AI-detector integration and no logic tuned to detector output. No synthetic keystroke or revision-history generation.
 
 Why: the aim is fidelity to the writer's own style and to the source's meaning. Both are measured directly.
+
+## D12. Movement is a diagnostic. Likeness and faithfulness are the objectives
+
+Decision (1 December 2026): the output should read like prose the writer could have written, say exactly what the source says, and be at least as readable as the source. How different it is from the source is measured and reported and earns nothing. Movement is out of the ranking total. The prompts no longer require every sentence to be rebuilt. A section the writer would not change comes back as its source, marked close to source, and that is a result. This replaces the role D5 gave movement as a gate with a floor of 0.3.
+
+Why: a production run on the real document met the movement floor (0.343) through four cheap moves: passive inversion in most sentences, reordered list items, labelled instructions turned into descriptions, and comma lists turned into "and" chains. A human reader found the output less readable than the source and found at least six meaning changes in sections that had scored meaning 100. The prompts required a rebuild of every sentence and listed voice change as an accepted operation, the movement measure rewarded clause order and opening changes, and ranking gave movement a quarter of the total. The system was optimising what it measured, and what it measured was not the aim.
+
+## D13. Form is gated deterministically
+
+Decision (1 December 2026): passive share (against the source and the writer's measured habit), list order, conjunction chains, labels, imperative mood, paragraph count and length are hard gates beside the meaning gates. A contrast word the source does not use is refused, as a created cause already was.
+
+Why: each gate closes one of the cheap moves by name. They are cheap to compute, they need no model, and a failed gate is repaired by reverting one sentence.
+
+## D14. A model judges faithfulness, and its flags are reverted, not argued with
+
+Decision (1 December 2026): one model call per section compares source and rewrite sentence by sentence and returns strict JSON. Each flagged sentence is put back to its source wording. A reply that cannot be parsed counts as no judgement, and the section is marked unchecked.
+
+Why: regex markers see changed numbers, names and modals. They cannot see that "offers a route" became a statement that the thing happens, that an example list became exhaustive, or that a qualifier was dropped. Of six invented slips of the shapes the human reader found, the deterministic gates catch three and the judge caught all six in a live test. Reverting is safe in both directions: a false flag costs one sentence of style, never a meaning change.
+
+## D15. Likeness is decided by blind comparison with the writer's examples
+
+Decision (1 December 2026): for each section a model sees the writer's examples and two unlabelled texts in random order and says which reads more like the writer. If the source wins with confidence of 0.7 or more, the source is returned. The rhythm score stays as a secondary diagnostic.
+
+Why: the rhythm score measures sentence length and openings only. It cannot tell whether a rewrite sounds like a person. A direct comparison asks the question the product is about, and it gives the engine a principled way to leave a passage alone.
+
+## D16. Pasted writing is language-only evidence
+
+Decision (1 December 2026): a user can add writing they wrote themselves without AI, state that it is their own, and tag it formal or informal. It feeds exemplars, rhythm and voice. It never touches the interaction or composition profile, and the user can delete it.
+
+Why: the fingerprint held one excerpt per task type from 340 words of server-side text, most of it informal. A formal document needs formal examples. Pasted text has no keystrokes, so it carries no process signal and must not be counted as one. For the study this keeps the two kinds of evidence separable: finished text on one side, revision traces on the other.
+
+## D17. The model stays Gemma 4 26B for now
+
+Decision (1 December 2026): `@cf/google/gemma-4-26b-a4b-it` remains the default.
+
+Why: on the real document, under one fixed faithfulness judge, its output had 0 residual flags against 11 for `@cf/qwen/qwen3.8-27b` and 8 for `@cf/openai/gpt-oss-120b`. It used about 400 neurons per run against about 2,100 and 2,000, and finished in about half the time. The free allocation is 10,000 neurons a day, which is about 24 runs on Gemma and 4 on either candidate. The rule was to switch only for a clear gain in faithfulness and likeness inside the free allocation, and neither candidate showed one.

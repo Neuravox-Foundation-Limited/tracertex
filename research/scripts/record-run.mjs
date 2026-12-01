@@ -4,7 +4,7 @@
  *
  *   node research/scripts/record-run.mjs --label real-note-single --response response.json \
  *     [--environment production] [--document "private benchmark, single line breaks"] \
- *     [--writer "owner profile"] [--commit <hash>] [--worker-version <id>] [--date YYYY-MM-DD]
+ *     [--writer "owner profile"] [--commit <hash>] [--worker-version <id>] [--date YYYY-MM-DD] [--notes "..."]
  *
  * Only the fields listed below are copied, and only numbers, booleans and
  * known labels. The rewritten text and the review warnings (which quote the
@@ -21,8 +21,13 @@ if (!args.label || !args.response) { console.error("Usage: record-run.mjs --labe
 const response = JSON.parse(readFileSync(args.response, "utf8"));
 const number = (value) => typeof value === "number" && Number.isFinite(value) ? value : undefined;
 const numbers = (object, keys) => Object.fromEntries(keys.map((key) => [key, number(object?.[key])]).filter(([, value]) => value !== undefined));
-const OUTCOMES = ["transformed", "kept_as_source", "below_movement_floor", "preserved"];
-const KEPT_REASONS = ["NO_MODEL_OUTPUT", "NO_SAFE_CANDIDATE", "GLOBAL_VALIDATION"];
+// "below_movement_floor" is the outcome used before 1 December 2026, kept so older responses still record.
+const OUTCOMES = ["transformed", "close_to_source", "kept_as_source", "below_movement_floor", "preserved"];
+const KEPT_REASONS = ["NO_MODEL_OUTPUT", "NO_SAFE_CANDIDATE", "GLOBAL_VALIDATION", "FAITHFULNESS"];
+const CLOSE_REASONS = ["VERBATIM", "STYLE_JUDGE", "FAITHFULNESS_REVERTED"];
+const FAITHFULNESS_STATUS = ["checked", "unchecked", "not_needed"];
+const FAITHFULNESS_KINDS = ["new_assertion", "agent", "strength", "examples", "cause_condition_qualifier", "dropped", "other"];
+const JUDGE_WINNERS = ["candidate", "source", "tie", "unavailable"];
 const REASONS = ["LOW_MOVEMENT", "LOW_STRUCTURAL_MOVEMENT", "SOURCE_SENTENCES_RETAINED"];
 const label = (value, allowed) => allowed.includes(value) ? value : undefined;
 const short = (value) => typeof value === "string" ? value.slice(0, 120) : undefined;
@@ -44,11 +49,21 @@ const record = {
   fingerprintVersion: number(response.fingerprintVersion),
   wallTimeMs: number(response.wallTimeMs),
   modelCalls: number(response.modelCalls),
+  neurons: number(response.neurons),
+  notes: short(args.notes),
   wordCounts: numbers(response.wordCounts, ["source", "output"]),
   belowMovementFloor: typeof response.belowMovementFloor === "boolean" ? response.belowMovementFloor : undefined,
+  closeToSource: typeof response.closeToSource === "boolean" ? response.closeToSource : undefined,
+  passive: response.passive ? numbers(response.passive, ["source", "output", "writer"]) : undefined,
   retried: typeof response.retried === "boolean" ? response.retried : undefined,
   movement: response.movement ? { ...numbers(response.movement, ["sentenceRetention", "exactSentenceRetention", "lexicalChange", "clauseOrderChange", "boundaryChange", "openingChange", "paragraphRestructure", "structuralScore", "movementScore"]), tooLightReasons: (response.movement.tooLightReasons ?? []).map((reason) => label(reason, REASONS)).filter(Boolean) } : undefined,
-  sections: Array.isArray(response.sections) ? response.sections.map((section) => ({ ...numbers(section, ["index", "wordCount", "modelCalls"]), hasHeading: Boolean(section.hasHeading), outcome: label(section.outcome, OUTCOMES), keptReason: label(section.keptReason, KEPT_REASONS), scores: section.scores ? numbers(section.scores, ["meaning", "style", "fluency", "movement", "total"]) : undefined })) : undefined,
+  sections: Array.isArray(response.sections) ? response.sections.map((section) => ({
+    ...numbers(section, ["index", "wordCount", "outputWordCount", "modelCalls"]), hasHeading: Boolean(section.hasHeading), outcome: label(section.outcome, OUTCOMES), keptReason: label(section.keptReason, KEPT_REASONS), closeReason: label(section.closeReason, CLOSE_REASONS),
+    scores: section.scores ? numbers(section.scores, ["meaning", "style", "fluency", "movement", "total"]) : undefined,
+    passive: section.passive ? numbers(section.passive, ["source", "output", "writer"]) : undefined,
+    faithfulness: section.faithfulness ? { status: label(section.faithfulness.status, FAITHFULNESS_STATUS), ...numbers(section.faithfulness, ["flagged", "revertedSentences"]), kinds: (section.faithfulness.kinds ?? []).map((kind) => label(kind, FAITHFULNESS_KINDS)).filter(Boolean) } : undefined,
+    styleJudge: section.styleJudge ? { winner: label(section.styleJudge.winner, JUDGE_WINNERS), confidence: number(section.styleJudge.confidence) } : undefined,
+  })) : undefined,
 };
 
 const directory = join(dirname(fileURLToPath(import.meta.url)), "..", "runs");

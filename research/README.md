@@ -21,19 +21,26 @@ The profile and fingerprint are stored in Cloudflare D1. Raw keystroke events st
 
 To rewrite a draft, the Worker runs this pipeline.
 
-1. Sectioning (`worker/styleSections.ts`). The draft is split at headings into sections of at most 250 words. Memo header lines and everything from a reference heading onwards are preserved verbatim and never sent to the model. Blank-line and single-line-break documents give the same sections.
-2. Generation per section (`worker/styleTransformer.ts`, `worker/stylePrompts.ts`). Pass 1 changes sentence architecture toward the writer's measured rhythm. Pass 2 audits pass 1 by measurement and applies voice. A bounded third pass rebuilds sentences that are still near copies. The model is `@cf/google/gemma-4-26b-a4b-it` on Workers AI.
-3. Safety gates (`worker/styleGuards.ts`). Every candidate is checked deterministically against its source: numbers, dates, currency, citations, URLs, names and acronyms, stance and modality, negation, limits and conditions, causal links, first person, length and content coverage. A candidate that fails is repaired by reverting only its offending sentences (`worker/styleRepair.ts`).
-4. Movement (`worker/styleMovement.ts`). How far the expression moved from the source is measured separately from safety and from style similarity: sentence retention, clause order, sentence boundaries, openings, vocabulary and paragraphs, combined into a score between 0 and 1 with a floor of 0.3.
-5. Selection. Candidates that pass safety, fluency and the movement floor are ranked by style similarity, capped movement, meaning and fluency. A section with no safe candidate keeps its source.
-6. Reassembly. The document is validated as a whole. If it fails, only the sections responsible are put back to source. The response carries per-section outcomes and the movement object.
+1. Sectioning (`worker/styleSections.ts`). The draft is split at headings into sections of at most 250 words. Memo header lines and everything from a reference heading onwards are preserved verbatim and never sent to the model. Blank-line and single-line-break documents give the same sections. A block of consecutive labelled items stays in one section.
+2. Evidence (`src/profile/styleFingerprint.ts`). Up to about 600 words of the writer's own text are placed in front of the model for each request, chosen from every style-eligible calibration session and every pasted writing sample. Register match with the draft comes first and variety second. Pasted samples are language-only evidence.
+3. Generation per section (`worker/styleTransformer.ts`, `worker/stylePrompts.ts`). Pass 1 changes how sentences are built, and only where the writer's examples show a different way of building them. Pass 2 audits pass 1 by measurement and adjusts voice. A sentence that already fits the writer stays. The model is `@cf/google/gemma-4-26b-a4b-it` on Workers AI.
+4. Safety gates (`worker/styleGuards.ts`). Every candidate is checked deterministically against its source: numbers, dates, currency, citations, URLs, names and acronyms, stance and modality, negation, limits and conditions, causal and contrast links, first person and content coverage.
+5. Form gates (`worker/styleForm.ts`). Passive share against the source and the writer, the order of list items, comma lists turned into conjunction chains, labels and their colons, imperative mood, paragraph count, and length within about a tenth of the source. A candidate that fails a safety or form gate is repaired by reverting only its offending sentences (`worker/styleRepair.ts`).
+6. Ranking. Candidates that pass the gates are ranked on style similarity, meaning and fluency. Movement is not part of the total.
+7. Faithfulness judge (`worker/styleJudges.ts`). One model call reads the source and the chosen candidate as numbered sentences and returns the output sentences that say something the source does not. Flagged sentences are reverted to their source wording and the result is checked again by the gates. If the call fails, the section is marked unchecked.
+8. Style judge. One model call sees the writer's examples and two unlabelled texts in random order (source section and candidate) and says which reads more like the writer. If the source wins clearly, the source is returned for that section and marked close to source.
+9. Reassembly. The document is validated as a whole. If it fails, only the sections responsible are put back to source. The response carries per-section outcomes, voice, judge results and the movement object.
 
 ## Metrics
 
-- `movement`: the document-level movement object returned by `/api/transform`. `movementScore` and `structuralScore` are the headline figures. `sentenceRetention` is the share of source sentences that survive as near copies.
-- Per-section `outcome`: `transformed`, `below_movement_floor`, `kept_as_source` or `preserved` (header, references, bare headings).
-- Per-section `scores`: meaning, style, fluency, movement and weighted total of the selected candidate. Style is similarity to the writer's measured rhythm on a 0 to 100 scale.
-- `modelCalls` and `wallTimeMs`.
+- Faithfulness: per section, how many output sentences the judge flagged, how many were reverted, and the kinds of change. For comparing models, residual flags are counted by running one fixed judge over each model's final output.
+- `styleJudge`: per section, which text the blind comparison preferred and with what confidence.
+- `passive`: the share of sentences with a passive construction in the source, the output and the writer's own prose.
+- Word counts per section, in and out.
+- Per-section `outcome`: `transformed`, `close_to_source` (the writer would not change this passage, which is a result and not a failure), `kept_as_source` (no safe rewrite) or `preserved` (header, references, bare headings).
+- Per-section `scores`: meaning, style, fluency and weighted total of the selected candidate. Style is similarity to the writer's measured rhythm on a 0 to 100 scale. It is now a secondary diagnostic beside the style judge.
+- `movement`: how far the expression moved from the source. Since 1 December 2026 this is a diagnostic. It is not a goal and it does not rank candidates.
+- `modelCalls`, `neurons` and `wallTimeMs`.
 - Meaning slips per 1,000 words, counted by hand against the source. This is the one metric that needs a human reader, and it is recorded in the log entry for the run.
 
 ## How to reproduce a run

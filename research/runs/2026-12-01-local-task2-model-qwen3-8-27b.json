@@ -1,0 +1,229 @@
+{
+  "label": "local-task2-model-qwen3-8-27b",
+  "date": "2026-12-01",
+  "commit": "working tree on 41be9c6, before the paragraph gate",
+  "environment": "local wrangler dev, remote Workers AI binding",
+  "document": "private benchmark briefing note, 1,050 words, not in the repo, single line breaks",
+  "writer": "stand-in fingerprint from four samples written for the run, about 450 words",
+  "status": "completed",
+  "model": "@cf/qwen/qwen3.8-27b",
+  "profileVersion": 1,
+  "fingerprintVersion": 1,
+  "wallTimeMs": 38522,
+  "modelCalls": 22,
+  "neurons": 2129.882,
+  "notes": "Model comparison. Residual flags under the fixed Gemma faithfulness judge: 11.",
+  "wordCounts": {
+    "source": 1050,
+    "output": 1052
+  },
+  "closeToSource": false,
+  "passive": {
+    "source": 0.048,
+    "output": 0.032,
+    "writer": 0.125
+  },
+  "movement": {
+    "sentenceRetention": 0.643,
+    "exactSentenceRetention": 0.619,
+    "lexicalChange": 0.011,
+    "clauseOrderChange": 0.02,
+    "boundaryChange": 0.381,
+    "openingChange": 0.333,
+    "paragraphRestructure": 0.087,
+    "structuralScore": 0.222,
+    "movementScore": 0.224,
+    "tooLightReasons": [
+      "LOW_MOVEMENT",
+      "SOURCE_SENTENCES_RETAINED"
+    ]
+  },
+  "sections": [
+    {
+      "index": 0,
+      "wordCount": 33,
+      "outputWordCount": 33,
+      "modelCalls": 0,
+      "hasHeading": false,
+      "outcome": "preserved"
+    },
+    {
+      "index": 1,
+      "wordCount": 179,
+      "outputWordCount": 177,
+      "modelCalls": 4,
+      "hasHeading": true,
+      "outcome": "transformed",
+      "scores": {
+        "meaning": 100,
+        "style": 71,
+        "fluency": 100,
+        "movement": 25,
+        "total": 86.95
+      },
+      "passive": {
+        "source": 0,
+        "output": 0,
+        "writer": 0.125
+      },
+      "faithfulness": {
+        "status": "checked",
+        "flagged": 0,
+        "revertedSentences": 0,
+        "kinds": []
+      },
+      "styleJudge": {
+        "winner": "candidate",
+        "confidence": 0.9
+      }
+    },
+    {
+      "index": 2,
+      "wordCount": 189,
+      "outputWordCount": 188,
+      "modelCalls": 4,
+      "hasHeading": true,
+      "outcome": "transformed",
+      "scores": {
+        "meaning": 100,
+        "style": 72,
+        "fluency": 100,
+        "movement": 18,
+        "total": 87.4
+      },
+      "passive": {
+        "source": 0,
+        "output": 0,
+        "writer": 0.125
+      },
+      "faithfulness": {
+        "status": "checked",
+        "flagged": 0,
+        "revertedSentences": 0,
+        "kinds": []
+      },
+      "styleJudge": {
+        "winner": "candidate",
+        "confidence": 0.85
+      }
+    },
+    {
+      "index": 3,
+      "wordCount": 145,
+      "outputWordCount": 146,
+      "modelCalls": 4,
+      "hasHeading": true,
+      "outcome": "transformed",
+      "scores": {
+        "meaning": 100,
+        "style": 68,
+        "fluency": 100,
+        "movement": 28,
+        "total": 85.6
+      },
+      "passive": {
+        "source": 0.125,
+        "output": 0.083,
+        "writer": 0.125
+      },
+      "faithfulness": {
+        "status": "checked",
+        "flagged": 0,
+        "revertedSentences": 0,
+        "kinds": []
+      },
+      "styleJudge": {
+        "winner": "candidate",
+        "confidence": 0.85
+      }
+    },
+    {
+      "index": 4,
+      "wordCount": 125,
+      "outputWordCount": 125,
+      "modelCalls": 2,
+      "hasHeading": true,
+      "outcome": "close_to_source",
+      "closeReason": "VERBATIM",
+      "passive": {
+        "source": 0,
+        "output": 0,
+        "writer": 0.125
+      },
+      "faithfulness": {
+        "status": "not_needed",
+        "flagged": 0,
+        "revertedSentences": 0,
+        "kinds": []
+      }
+    },
+    {
+      "index": 5,
+      "wordCount": 66,
+      "outputWordCount": 65,
+      "modelCalls": 4,
+      "hasHeading": true,
+      "outcome": "transformed",
+      "scores": {
+        "meaning": 100,
+        "style": 76,
+        "fluency": 100,
+        "movement": 21,
+        "total": 89.2
+      },
+      "passive": {
+        "source": 0,
+        "output": 0,
+        "writer": 0.125
+      },
+      "faithfulness": {
+        "status": "unchecked",
+        "flagged": 0,
+        "revertedSentences": 0,
+        "kinds": []
+      },
+      "styleJudge": {
+        "winner": "candidate",
+        "confidence": 0.85
+      }
+    },
+    {
+      "index": 6,
+      "wordCount": 71,
+      "outputWordCount": 76,
+      "modelCalls": 4,
+      "hasHeading": true,
+      "outcome": "transformed",
+      "scores": {
+        "meaning": 100,
+        "style": 68,
+        "fluency": 100,
+        "movement": 58,
+        "total": 85.6
+      },
+      "passive": {
+        "source": 0.333,
+        "output": 0.143,
+        "writer": 0.125
+      },
+      "faithfulness": {
+        "status": "checked",
+        "flagged": 0,
+        "revertedSentences": 0,
+        "kinds": []
+      },
+      "styleJudge": {
+        "winner": "unavailable",
+        "confidence": 0
+      }
+    },
+    {
+      "index": 7,
+      "wordCount": 216,
+      "outputWordCount": 216,
+      "modelCalls": 0,
+      "hasHeading": true,
+      "outcome": "preserved"
+    }
+  ]
+}
