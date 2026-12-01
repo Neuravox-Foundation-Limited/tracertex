@@ -1,6 +1,7 @@
 import { compareProtectedFacts } from "../src/validation/compareProtectedFacts";
 import { extractProtectedFacts } from "../src/validation/extractProtectedFacts";
-import { assessForm, type VoiceComparison } from "./styleForm";
+import { assessForm, type FormOptions, type VoiceComparison } from "./styleForm";
+import { rhythmSentences, rhythmWords } from "../src/profile/rhythm";
 
 /**
  * Semantic and register safety. These checks decide whether a candidate may be
@@ -39,6 +40,8 @@ const LIMITERS = /\b(?:only|at least|at most|no later than|no more than|no fewer
 const SEQUENCE_MARKERS = /\b(?:first|second|third|fourth|fifth|finally|lastly)\b/gi;
 const CAUSAL_LINKS = /\b(?:because|therefore|thus|hence|consequently|as a result|due to|owing to|given that|so that|leads? to|results? in|caus(?:e|es|ed|ing))\b|\bsince\b(?!\s+\d)|(?:[,;]\s+|^|[.!?]\s+)so\b(?!\s+that)/gim;
 
+/** Words that order steps or events inside a sentence. Each occurrence has to survive. */
+const ORDER_WORDS = ["then", "next", "first", "finally", "after", "before", "afterwards", "subsequently"];
 const CONTRAST_LINKS = /\b(?:however|although|though|but|yet|whereas|nevertheless|nonetheless|despite|in contrast|on the other hand|instead)\b/gi;
 
 /**
@@ -54,6 +57,10 @@ export function markerChanges(input: string, output: string): string[] {
   const sourceCausal = count(input, CAUSAL_LINKS); const targetCausal = count(output, CAUSAL_LINKS);
   if (targetCausal > sourceCausal) reasons.push(`A cause-and-effect link was created that the source does not state. The source has ${sourceCausal} (${listed(CAUSAL_LINKS) || "none"}). Remove every "because", "since", "so" or "therefore" that joins points the source merely places side by side.`);
   else if (targetCausal < sourceCausal - 1) reasons.push(`Cause-and-effect links were lost. The source states ${sourceCausal}: ${listed(CAUSAL_LINKS)}. Keep each one.`);
+  // "First A, then B" says B follows A. Dropping the marker, or putting
+  // "moreover" or "however" in its place, says something else.
+  const dropped = ORDER_WORDS.filter((word) => { const pattern = new RegExp(`\\b${word}\\b`, "gi"); return count(output, pattern) < count(input, pattern); });
+  if (dropped.length) reasons.push(`A sequence marker was dropped or replaced: ${dropped.map((word) => `"${word}"`).join(", ")}. The source orders its steps with it. Keep each one where it is, and never put "moreover", "also" or "however" in its place.`);
   // Setting two points against each other is a claim about how they relate.
   const sourceContrast = count(input, CONTRAST_LINKS);
   if (count(output, CONTRAST_LINKS) > sourceContrast) reasons.push(`A contrast was created that the source does not state. The source has ${sourceContrast} (${listed(CONTRAST_LINKS) || "none"}). Remove every "however", "although", "but" or "yet" placed between points the source merely sets side by side.`);
@@ -269,6 +276,8 @@ export interface SafetyReport {
   semanticHardFailures: number;
   /** Voice, list order, conjunction chains, labels, mood and length. */
   formViolations: number;
+  /** Every gate that refused the output, as codes. Safe to log. */
+  gates: string[];
   voice: VoiceComparison;
   contentCoverage: number;
   /** User-facing review notes. May quote the draft, so they are returned to the writer but never logged. */
@@ -277,10 +286,10 @@ export interface SafetyReport {
   corrections: string[];
 }
 
-export interface SafetyOptions { /** The writer's measured share of passive sentences. */ writerPassiveShare?: number }
+export type SafetyOptions = FormOptions;
 
 export function assessSafety(input: string, output: string, options: SafetyOptions = {}): SafetyReport {
-  const form = assessForm(input, output, options.writerPassiveShare);
+  const form = assessForm(input, output, options);
   const facts = compareProtectedFacts(input, output);
   const guardrails = authorshipGuardrails(input, output);
   const missingTerms = missingProtectedTerms(input, output);
@@ -293,6 +302,8 @@ export function assessSafety(input: string, output: string, options: SafetyOptio
   const lengthDrift = sourceWords >= 20 && (lengthRatio < .65 || lengthRatio > 1.5);
   const drift = sourceWords >= 20 && coverage < MIN_CONTENT_COVERAGE;
   const semanticHardFailures = [guardrails.stance, guardrails.negation, lengthDrift, drift].filter(Boolean).length + markers.length;
+  const markerGate = (reason: string) => reason.includes("sequence marker") ? "SEQUENCE" : reason.includes("contrast") ? "CONTRAST" : reason.includes("link was created") ? "CAUSE_ADDED" : reason.includes("links were lost") ? "CAUSE_LOST" : reason.includes("condition or limit") ? "LIMIT" : "ENUMERATION";
+  const gates = [...new Set([facts.valid ? undefined : "FACT", missingTerms.length ? "NAME" : undefined, guardrails.firstPerson ? "FIRST_PERSON" : undefined, guardrails.stance ? "STANCE" : undefined, guardrails.negation ? "NEGATION" : undefined, ...markers.map(markerGate), lengthDrift ? "LENGTH" : undefined, drift ? "COVERAGE" : undefined, ...form.gates].filter((gate): gate is string => Boolean(gate)))];
   const warnings = [
     ...facts.warnings.map((warning) => warning.message),
     ...missingTerms.map((term) => `Protected name or term “${term}” is missing from the output.`),
@@ -313,20 +324,55 @@ export function assessSafety(input: string, output: string, options: SafetyOptio
     drift ? "Too much of the source's subject matter is gone: keep its terminology and every point it makes." : undefined,
     ...form.corrections,
   ].filter((note): note is string => Boolean(note));
-  return { valid: facts.valid && missingTerms.length === 0 && !guardrails.firstPerson && semanticHardFailures === 0 && form.violations === 0, protectedFactFailures: facts.warnings.length, protectedTermFailures: missingTerms.length, registerViolations: guardrails.firstPerson ? 1 : 0, semanticHardFailures, formViolations: form.violations, voice: form.voice, contentCoverage: coverage, warnings, corrections };
+  return { valid: facts.valid && missingTerms.length === 0 && !guardrails.firstPerson && semanticHardFailures === 0 && form.violations === 0, protectedFactFailures: facts.warnings.length, protectedTermFailures: missingTerms.length, registerViolations: guardrails.firstPerson ? 1 : 0, semanticHardFailures, formViolations: form.violations, gates, voice: form.voice, contentCoverage: coverage, warnings, corrections };
 }
 
-export function fluencyPenalty(candidate: string): { score: number; warnings: string[] } {
+const DEMONSTRATIVE_OPENING = /^(?:this|these|that|those|it)\b(?:\s+(?:includes?|means|is|are|was|were|route|approach|work|also))?/i;
+/** Runs of neighbouring sentences that open with the same demonstrative ("This includes … This includes …", "This … This …"). */
+export function repeatedDemonstrativeOpenings(text: string): number {
+  let repeats = 0;
+  for (const paragraph of text.split(/\n+/)) {
+    const openings = rhythmSentences(paragraph).map((sentence) => sentence.match(DEMONSTRATIVE_OPENING)?.[0].toLowerCase().split(/\s+/)[0]);
+    openings.forEach((opening, index) => { if (index > 0 && opening && opening === openings[index - 1] && opening !== "it") repeats += 1; });
+  }
+  return repeats;
+}
+
+const contentWords = (sentence: string) => rhythmWords(sentence).map((word) => word.toLowerCase()).filter((word) => word.length > 3);
+/** Sentences of fewer than six words that only repeat what the end of the previous sentence already said. */
+export function tailRestatements(text: string): number {
+  let restatements = 0;
+  for (const paragraph of text.split(/\n+/)) {
+    const sentences = rhythmSentences(paragraph);
+    sentences.forEach((sentence, index) => {
+      const words = rhythmWords(sentence); const content = contentWords(sentence);
+      if (index === 0 || words.length >= 6 || !content.length) return;
+      const tail = new Set(rhythmWords(sentences[index - 1]!).slice(-14).map((word) => word.toLowerCase()));
+      if (content.filter((word) => tail.has(word)).length >= Math.ceil(content.length / 2)) restatements += 1;
+    });
+  }
+  return restatements;
+}
+
+/**
+ * Mechanical faults in a candidate. With the source given, the two faults that
+ * come from over-splitting are counted only where the rewrite added them.
+ */
+export function fluencyPenalty(candidate: string, source?: string): { score: number; warnings: string[] } {
   const warnings: string[] = [];
   const repeatedWords = (candidate.match(/\b(\w+)\s+\1\b/gi) ?? []).length;
   const doubledPunctuation = (candidate.match(/\.\s*\./g) ?? []).length;
   const missingApostrophes = (candidate.match(/\b(?:hasnt|havent|hadnt|isnt|arent|wasnt|werent|dont|doesnt|didnt|cant|couldnt|shouldnt|wouldnt|wont)\b/gi) ?? []).length;
   const conjunctionChains = (candidate.match(/\b(and|or)\b[^,.;:\n]{0,45}\b\1\b[^,.;:\n]{0,45}\b\1\b/gi) ?? []).length;
   const casualFillers = (candidate.match(/\b(?:I think|I guess|I can say|my experience|you know|kind of|sort of)\b/gi) ?? []).length;
+  const demonstratives = Math.max(0, repeatedDemonstrativeOpenings(candidate) - (source === undefined ? 0 : repeatedDemonstrativeOpenings(source)));
+  const restatements = Math.max(0, tailRestatements(candidate) - (source === undefined ? 0 : tailRestatements(source)));
   if (missingApostrophes) warnings.push("Output contains a contraction with a missing apostrophe.");
   if (conjunctionChains) warnings.push("Output mechanically repeats conjunctions in a list or clause chain.");
   if (casualFillers) warnings.push("Output contains conversational filler or a personal aside.");
-  return { score: Math.max(0, 100 - repeatedWords * 20 - doubledPunctuation * 25 - missingApostrophes * 30 - conjunctionChains * 18 - casualFillers * 25), warnings };
+  if (demonstratives) warnings.push("Neighbouring sentences open with the same \"This\". Join each follow-on sentence back onto the sentence it continues.");
+  if (restatements) warnings.push("A very short sentence only repeats the end of the sentence before it. Fold it back in.");
+  return { score: Math.max(0, 100 - repeatedWords * 20 - doubledPunctuation * 25 - missingApostrophes * 30 - conjunctionChains * 18 - casualFillers * 25 - demonstratives * 15 - restatements * 15), warnings };
 }
 
 /**

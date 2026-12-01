@@ -89,7 +89,7 @@ async function transformDraft(request: Request, env: Env, user: AppUser): Promis
   // Metadata only: scores, counts and reasons. Never draft, exemplar or output text.
   const wallTimeMs = Date.now() - startedAt;
   console.log(JSON.stringify({ message: "transformation diagnostics", userId: user.id, wallTimeMs, ...result.diagnostics }));
-  return json({ transformed: result.transformed, provider: "Cloudflare Workers AI", model: STYLE_MODEL, profileVersion: profile.version, profileConfidence: profile.confidence.overall, candidateScores: result.scores.map((score) => ({ meaning: score.meaning, style: score.style, fluency: score.fluency, movement: score.movement, total: score.total, valid: score.valid, warnings: score.warnings })), movement: result.diagnostics.movement, passive: result.diagnostics.passive, evidence: result.diagnostics.evidence, sections: result.sections, closeToSource: result.closeToSource, modelCalls: result.diagnostics.modelCalls, neurons: result.diagnostics.neurons, wallTimeMs, fingerprintVersion: fingerprint?.version, wordCounts: { source: words(draft), output: words(result.transformed) } });
+  return json({ transformed: result.transformed, provider: "Cloudflare Workers AI", model: STYLE_MODEL, profileVersion: profile.version, profileConfidence: profile.confidence.overall, candidateScores: result.scores.map((score) => ({ meaning: score.meaning, style: score.style, fluency: score.fluency, movement: score.movement, total: score.total, valid: score.valid, warnings: score.warnings })), movement: result.diagnostics.movement, passive: result.diagnostics.passive, evidence: result.diagnostics.evidence, oneVoice: result.diagnostics.oneVoice, sections: result.sections, closeToSource: result.closeToSource, modelCalls: result.diagnostics.modelCalls, neurons: result.diagnostics.neurons, wallTimeMs, fingerprintVersion: fingerprint?.version, wordCounts: { source: words(draft), output: words(result.transformed) } });
 }
 
 async function activeProfile(env: Env, user: AppUser): Promise<Response> {
@@ -102,7 +102,7 @@ async function createWritingSample(request: Request, env: Env, user: AppUser): P
   const result = await addSample(env.DB, user.id, await parseBody(request));
   if (!result.ok) return json({ error: result.error }, result.status);
   const fingerprint = await rebuildFingerprint(env.DB, env.AI, user);
-  console.log(JSON.stringify({ message: "writing sample added", userId: user.id, wordCount: result.sample.wordCount, register: result.sample.register, fingerprintVersion: fingerprint.version }));
+  console.log(JSON.stringify({ message: "writing sample added", userId: user.id, wordCount: result.sample.wordCount, register: result.sample.register, kind: result.sample.kind, fingerprintVersion: fingerprint.version, thinkingProfileRefreshed: fingerprint.thinkingProfileRefreshed }));
   return json({ sample: result.sample, fingerprint }, 201);
 }
 

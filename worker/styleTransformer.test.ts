@@ -330,18 +330,22 @@ describe("section pipeline", () => {
     expect(rewritten.sections[0]!.closeReason).toBeUndefined();
   });
 
-  it("reports how much of the writer's prose exists and how much was sent, by register, without any text", async () => {
+  it("reports the evidence as counts by kind and register, and the rhythm that governed, without any text", async () => {
     const result = await transformWithProfile(fakeAi(() => rebuilt.join(" ")).ai, section, profile, fingerprint, first);
     const evidence = result.diagnostics.evidence;
     const pool = fingerprint.representativeExcerpts; const words = (text: string) => text.trim().split(/\s+/).length;
     expect(evidence.available).toEqual({ words: pool.reduce((sum, excerpt) => sum + words(excerpt.text), 0), excerpts: pool.length, sources: new Set(pool.map((excerpt) => excerpt.sessionId)).size, formalWords: pool.filter((excerpt) => excerpt.taskType !== "personal").reduce((sum, excerpt) => sum + words(excerpt.text), 0), informalWords: pool.filter((excerpt) => excerpt.taskType === "personal").reduce((sum, excerpt) => sum + words(excerpt.text), 0) });
-    expect(evidence.available.formalWords).toBeGreaterThan(0);
-    expect(evidence.available.informalWords).toBeGreaterThan(0);
     expect(evidence.sent.words).toBeGreaterThan(0);
     expect(evidence.sent.words).toBeLessThanOrEqual(Math.min(600, evidence.available.words));
     expect(evidence.sent.words).toBe(evidence.sent.formalWords + evidence.sent.informalWords);
-    expect(Object.values(evidence).flatMap((group) => Object.values(group)).every((value) => typeof value === "number")).toBe(true);
-    expect(evidenceReport(undefined, [section])).toEqual({ available: { words: 0, excerpts: 0, sources: 0, formalWords: 0, informalWords: 0 }, sent: { words: 0, excerpts: 0, formalWords: 0, informalWords: 0 } });
+    // Words by kind are of running prose after filtering. This writer has no spoken or edited evidence.
+    expect(evidence.words).toEqual({ written: { formal: fingerprint.statistics.evidenceWords!.writtenFormal, informal: fingerprint.statistics.evidenceWords!.writtenInformal }, edited: { formal: 0, informal: 0 }, spoken: 0 });
+    expect(evidence.words.written.formal + evidence.words.written.informal).toBeGreaterThan(300);
+    expect(evidence.thinkingObservations).toBe(0);
+    // The short passage has no clear register, so all the written prose together sets the rhythm.
+    expect(evidence.rhythm).toEqual({ basis: "combined", sentenceCount: fingerprint.statistics.rhythm!.sentenceCount, quantiles: fingerprint.statistics.rhythm!.lengthQuantiles, shortSentenceShare: fingerprint.statistics.rhythm!.shortSentenceShare });
+    expect(JSON.stringify(evidence)).not.toMatch(/[a-z]{4,} [a-z]{4,} [a-z]{4,}/);
+    expect(evidenceReport(undefined, [section])).toEqual({ available: { words: 0, excerpts: 0, sources: 0, formalWords: 0, informalWords: 0 }, sent: { words: 0, excerpts: 0, formalWords: 0, informalWords: 0 }, words: { written: { formal: 0, informal: 0 }, edited: { formal: 0, informal: 0 }, spoken: 0 }, thinkingObservations: 0, rhythm: { basis: "source_draft" } });
   });
 
   // Until December 2026 a rewrite that stayed at the source threw

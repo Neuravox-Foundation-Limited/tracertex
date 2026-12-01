@@ -19,3 +19,9 @@ export const MEANING_SLIPS: MeaningSlip[] = [
 
 /** A sentence that is rebuilt without changing what it says. It should survive every check. */
 export const FAITHFUL_CHANGE = { source: "The council will publish the results in June, after the survey closes.", rewritten: "After the survey closes, the council will publish the results in June." };
+
+/** A step that came "then" turned into a point that is merely added. The deterministic gates catch this one. */
+export const SEQUENCE_SLIP = { source: "Drain the tank and check the valves; then refill it with clean water.", slipped: "Drain the tank and check the valves. Moreover, refill it with clean water.", marker: /Moreover, refill/ };
+
+/** A noun phrase split off into a sentence that opens with a pronoun nobody can place. Only a reader catches this one. */
+export const PRONOUN_SLIP = { source: "The auditors met the trustees and the site managers, who had focused on the stores.", slipped: "The auditors met the trustees and the site managers. They focused on the stores.", marker: /They focused on the stores/ };

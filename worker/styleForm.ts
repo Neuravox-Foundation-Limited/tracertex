@@ -1,4 +1,4 @@
-import { rhythmSentences } from "../src/profile/rhythm";
+import { rhythmSentences, rhythmWords, SHORT_SENTENCE_WORDS } from "../src/profile/rhythm";
 import { isPassiveSentence } from "../src/profile/voice";
 
 /**
@@ -157,23 +157,75 @@ const paragraphCount = (text: string) => text.split(/\n+/).filter((part) => part
 /** A passage of several paragraphs keeps that many: paragraphs are neither merged nor split. */
 export const paragraphsChanged = (input: string, output: string): boolean => paragraphCount(input) > 1 && paragraphCount(input) !== paragraphCount(output);
 
+// ── Sentence division ────────────────────────────────────────────────────────
+
+export interface DivisionMeasure { sentences: number; median: number; shortShare: number }
+
+/** Sentence count, median sentence length in words, and the share of sentences of eight words or fewer. */
+export function measureDivision(text: string): DivisionMeasure {
+  const lengths = rhythmSentences(text).map((sentence) => rhythmWords(sentence).length).sort((a, b) => a - b);
+  if (!lengths.length) return { sentences: 0, median: 0, shortShare: 0 };
+  const middle = lengths.length / 2;
+  const median = lengths.length % 2 ? lengths[Math.floor(middle)]! : (lengths[middle - 1]! + lengths[middle]!) / 2;
+  return { sentences: lengths.length, median, shortShare: Number((lengths.filter((length) => length <= SHORT_SENTENCE_WORDS).length / lengths.length).toFixed(3)) };
+}
+
+/** What the writer's own prose in this register measures: the lower quartile of sentence length and the share of short sentences. */
+export interface WriterDivision { p25: number; shortSentenceShare: number }
+/** A candidate may exceed the writer's share of short sentences by this much. */
+export const SHORT_SHARE_MARGIN = .1;
+
+/**
+ * A passage chopped into sentences shorter than this writer writes. A source
+ * that was already that short is not held against the rewrite: only a rewrite
+ * that made it shorter is refused. Without a measured writer the source's own
+ * division is the reference.
+ */
+export function overSplit(input: string, output: string, writer?: WriterDivision): string | undefined {
+  const source = measureDivision(input); const target = measureDivision(output);
+  if (target.sentences < 3 || target.sentences <= source.sentences) return undefined;
+  if (writer) {
+    if (target.median < writer.p25 && target.median < source.median) return `Output sentences have a median of ${target.median} words. This writer's shorter sentences run to about ${writer.p25}, and the source's median is ${source.median}.`;
+    if (target.shortShare > writer.shortSentenceShare + SHORT_SHARE_MARGIN && target.shortShare > source.shortShare) return `${Math.round(target.shortShare * 100)}% of output sentences have ${SHORT_SENTENCE_WORDS} words or fewer, against ${Math.round(writer.shortSentenceShare * 100)}% for this writer and ${Math.round(source.shortShare * 100)}% in the source.`;
+    return undefined;
+  }
+  if (target.median < source.median - 3 || target.shortShare > source.shortShare + SHORT_SHARE_MARGIN) return `Output sentences have a median of ${target.median} words against ${source.median} in the source.`;
+  return undefined;
+}
+
+/** With no written evidence of how this writer builds sentences in this register, the source's sentence boundaries stand. */
+export const boundariesChanged = (input: string, output: string): boolean => rhythmSentences(input).length !== rhythmSentences(output).length;
+
 // ── All together ─────────────────────────────────────────────────────────────
 
-export interface FormReport { violations: number; voice: VoiceComparison; warnings: string[]; corrections: string[] }
+export type FormGate = "BOUNDARIES" | "OVER_SPLIT" | "PARAGRAPHS" | "VOICE" | "LIST_ORDER" | "CONJUNCTION_CHAIN" | "LABEL" | "MOOD" | "LENGTH";
+export interface FormReport { violations: number; voice: VoiceComparison; warnings: string[]; corrections: string[]; /** Which gates refused the output. Codes only. */ gates: FormGate[] }
 
-export function assessForm(input: string, output: string, writerPassiveShare?: number): FormReport {
-  const voice = compareVoice(input, output, writerPassiveShare);
+export interface FormOptions {
+  /** The writer's measured share of passive sentences. */
+  writerPassiveShare?: number;
+  /** The writer's sentence division in the draft's register. */
+  writerDivision?: WriterDivision;
+  /** Set when there is no written evidence in the draft's register: sentences may be reworded and never split or joined. */
+  keepBoundaries?: boolean;
+}
+
+export function assessForm(input: string, output: string, options: FormOptions = {}): FormReport {
+  const voice = compareVoice(input, output, options.writerPassiveShare);
+  const split = options.keepBoundaries ? undefined : overSplit(input, output, options.writerDivision);
   const reordered = reorderedSeries(input, output); const chained = chainedSeries(input, output);
   const labels = lostLabels(input, output); const imperatives = lostImperatives(input, output);
   const drift = lengthDrift(input, output);
   const notes = [
-    paragraphsChanged(input, output) ? [`Output has ${paragraphCount(output)} paragraphs where the source has ${paragraphCount(input)}.`, `Keep the source's ${paragraphCount(input)} paragraphs, each with the same content, and merge or split none of them.`] : undefined,
-    voice.excessive ? [`Output uses the passive in ${voice.outputPassive} sentences where the source uses it in ${voice.sourcePassive}.`, "Too many sentences were turned into the passive. Put them back in the active voice the source uses."] : undefined,
-    ...reordered.map((series) => [`Output reorders the items of a list (${series}).`, `Keep the items of the list in the source's order: ${series}.`]),
-    ...chained.map((series) => [`Output replaces a comma list with repeated conjunctions (${series}).`, `Write the list with commas as the source does, not as "and … and …": ${series}.`]),
-    ...labels.map((label) => [`Output loses a label or its colon (${label}).`, `Each labelled item keeps its label and colon at the start of its own paragraph: ${label}.`]),
-    ...imperatives.map((verb) => [`Output turns an instruction into a description (“${verb}”).`, `The instruction beginning “${verb}” stays an instruction, in the imperative.`]),
-    drift ? [`Output is ${Math.abs(drift)} words ${drift > 0 ? "longer" : "shorter"} than the source.`, drift > 0 ? "The passage grew. Say the same thing in about as many words as the source." : "The passage shrank. Carry every point of the source."] : undefined,
+    options.keepBoundaries && boundariesChanged(input, output) ? ["BOUNDARIES", `Output has ${rhythmSentences(output).length} sentences where the source has ${rhythmSentences(input).length}.`, "Keep every sentence boundary of the source. Do not split or join sentences. Change wording inside them only."] : undefined,
+    split ? ["OVER_SPLIT", split, "The passage was cut into sentences shorter than this writer writes. Rejoin the sentences that were split and remove follow-on sentences that begin \"This includes\" or \"This\"."] : undefined,
+    paragraphsChanged(input, output) ? ["PARAGRAPHS", `Output has ${paragraphCount(output)} paragraphs where the source has ${paragraphCount(input)}.`, `Keep the source's ${paragraphCount(input)} paragraphs, each with the same content, and merge or split none of them.`] : undefined,
+    voice.excessive ? ["VOICE", `Output uses the passive in ${voice.outputPassive} sentences where the source uses it in ${voice.sourcePassive}.`, "Too many sentences were turned into the passive. Put them back in the active voice the source uses."] : undefined,
+    ...reordered.map((series) => ["LIST_ORDER", `Output reorders the items of a list (${series}).`, `Keep the items of the list in the source's order: ${series}.`]),
+    ...chained.map((series) => ["CONJUNCTION_CHAIN", `Output replaces a comma list with repeated conjunctions (${series}).`, `Write the list with commas as the source does, not as "and … and …": ${series}.`]),
+    ...labels.map((label) => ["LABEL", `Output loses a label or its colon (${label}).`, `Each labelled item keeps its label and colon at the start of its own paragraph: ${label}.`]),
+    ...imperatives.map((verb) => ["MOOD", `Output turns an instruction into a description (“${verb}”).`, `The instruction beginning “${verb}” stays an instruction, in the imperative.`]),
+    drift ? ["LENGTH", `Output is ${Math.abs(drift)} words ${drift > 0 ? "longer" : "shorter"} than the source.`, drift > 0 ? "The passage grew. Say the same thing in about as many words as the source." : "The passage shrank. Carry every point of the source."] : undefined,
   ].filter((note): note is string[] => Boolean(note));
-  return { violations: notes.length, voice, warnings: notes.map((note) => note[0]!), corrections: notes.map((note) => note[1]!) };
+  return { violations: notes.length, voice, warnings: notes.map((note) => note[1]!), corrections: notes.map((note) => note[2]!), gates: [...new Set(notes.map((note) => note[0] as FormGate))] };
 }

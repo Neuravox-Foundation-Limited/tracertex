@@ -1,4 +1,4 @@
-import type { StyleFingerprint } from "../src/editor/eventTypes";
+import type { StyleFingerprint, ThinkingObservation } from "../src/editor/eventTypes";
 import { selectExemplars } from "../src/profile/styleFingerprint";
 
 /**
@@ -17,7 +17,7 @@ import { selectExemplars } from "../src/profile/styleFingerprint";
  * no judgement, never as a pass.
  */
 
-export const FAITHFULNESS_KINDS = ["new_assertion", "agent", "strength", "examples", "cause_condition_qualifier", "dropped", "other"] as const;
+export const FAITHFULNESS_KINDS = ["new_assertion", "agent", "strength", "examples", "cause_condition_qualifier", "connective", "pronoun", "dropped", "other"] as const;
 export type FaithfulnessKind = typeof FAITHFULNESS_KINDS[number];
 export interface FaithfulnessFlag { output?: number; source?: number; kind: FaithfulnessKind }
 export interface FaithfulnessVerdict { flags: FaithfulnessFlag[] }
@@ -37,6 +37,8 @@ Flag a rewrite sentence when it does any of these:
 - "strength": makes a claim stronger, weaker, more certain or less certain than the source makes it.
 - "examples": turns a list of examples ("such as", "including", "for example") into a complete list, or a complete list into examples.
 - "cause_condition_qualifier": adds or removes a cause ("so", "because", "therefore"), a condition ("only if", "unless", "until"), or a qualifier that limits a noun ("agreed", "existing", "at least one").
+- "connective": a connective changed the logical relation between two points. A step that came "then" or "next" is now merely added ("moreover", "also"), set against the one before ("however", "but"), or the other way round.
+- "pronoun": an unclear pronoun reference was introduced. A sentence now begins with "they", "it" or "this" where the source named the thing, and a reader cannot be sure what it refers to.
 - "dropped": leaves out something the source says. Give the source sentence number.
 - "other": changes the meaning in another way, for example by fusing a label into its sentence.
 
@@ -83,6 +85,8 @@ const sentenceNumber = (value: unknown, count: number): number | undefined => {
 export function parseFaithfulness(raw: string, outputCount: number, sourceCount: number): FaithfulnessVerdict | undefined {
   const parsed = extractJson(raw);
   const list = Array.isArray(parsed) ? parsed : parsed && typeof parsed === "object" && Array.isArray((parsed as { flags?: unknown }).flags) ? (parsed as { flags: unknown[] }).flags : undefined;
+  // An empty object is the model's short way of saying there is nothing to flag.
+  if (!list && parsed && typeof parsed === "object" && !Array.isArray(parsed) && Object.keys(parsed).length === 0) return { flags: [] };
   if (!list) return undefined;
   const flags: FaithfulnessFlag[] = [];
   for (const item of list) {
@@ -109,19 +113,26 @@ export function styleJudgeExemplars(draft: string, fingerprint?: StyleFingerprin
   return fingerprint ? selectExemplars(draft, fingerprint, STYLE_JUDGE_EXEMPLAR_WORDS).map((excerpt) => excerpt.text) : [];
 }
 
-export function buildStyleJudgePrompt(exemplars: string[], textA: string, textB: string): string {
+export function buildStyleJudgePrompt(exemplars: string[], textA: string, textB: string, thinking: ThinkingObservation[] = []): string {
+  const written = exemplars.length > 0;
+  const habits = thinking.length ? `
+
+<speech_habits>
+${thinking.map((item) => `- ${item.aspect}: ${item.observation} (seen ${item.count} times)`).join("\n")}
+</speech_habits>
+The speech habits were observed in transcripts of this person talking. They show vocabulary and how the person argues a point: what they lead with, how they order claim and reason, which connectives and plain words they choose. They show nothing about sentence length, punctuation or sentence structure, so do not judge those against them.` : "";
   return `STYLE JUDGE
 
-Below are EXAMPLES of one writer's own writing, then two texts, A and B, that say the same thing. Decide which of A and B reads more like something this writer would have written.
+Below ${written ? "are EXAMPLES of one writer's own writing" : "is a description of how one person makes a point"}, then two texts, A and B, that say the same thing. Decide which of A and B reads more like something this ${written ? "writer" : "person"} would have written.
 
-Judge only how the texts are written: how sentences are built and joined, how they open, how long they run, active or passive voice, connectives, and how plainly points are made. Ignore the topic. The examples are about other subjects. Do not prefer a text for being more polished, longer or more formal than the examples. A text that is awkward, padded or harder to read than the examples is less like the writer.
+${written ? "Judge only how the texts are written: how sentences are built and joined, how they open, how long they run, active or passive voice, connectives, and how plainly points are made. Ignore the topic. The examples are about other subjects. Do not prefer a text for being more polished, longer or more formal than the examples. A text that is awkward, padded, chopped into short sentences or harder to read than the examples is less like the writer." : "Judge only emphasis, the order of claim and reason, connectives and word choice. Ignore the topic. A text that is awkward, padded, chopped into short sentences or harder to read is less like the person."}
 
 Reply with JSON only, in exactly this shape:
 {"closer":"A" or "B" or "tie","confidence":<a number from 0 to 1>}
 
-<examples>
+${written ? `<examples>
 ${exemplars.map((text, index) => `Example ${index + 1}:\n${text}`).join("\n\n")}
-</examples>
+</examples>` : ""}${habits}
 
 <text_a>
 ${textA}

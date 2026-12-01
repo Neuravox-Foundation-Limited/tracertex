@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StyleFingerprint, WriterProfile, WritingSession } from "../src/editor/eventTypes";
 import { buildStyleFingerprint } from "../src/profile/styleFingerprint";
 import { SYNTHETIC_CALIBRATION } from "./fixtures/briefingBenchmark";
+import { FORMAL_SAMPLE } from "./fixtures/writerSamples";
 import { MEMO_BLANK_LINES, MEMO_HEADER, MEMO_REFERENCES, MEMO_SINGLE_BREAKS } from "./fixtures/memoBenchmark";
 import { extractProtectedTerms, missingProtectedTerms } from "./styleGuards";
 import { splitDraftIntoSections, transformWithProfile } from "./styleTransformer";
@@ -20,7 +21,8 @@ const profile = {
   confidence: { overall: 37, interaction: 40, linguistic: 37, composition: 34, explanation: "Measured" },
 } satisfies WriterProfile;
 const sessions: WritingSession[] = SYNTHETIC_CALIBRATION.map((sample, index) => ({ id: `session-${index}`, promptId: `prompt-${index}`, prompt: "Prompt", taskType: sample.taskType, startedAt: "2026-01-01", completedAt: `2026-01-0${index + 1}`, startingDocument: "", finalDocument: sample.text, events: [], metrics: {} as WritingSession["metrics"], styleEligible: true }));
-const fingerprint: StyleFingerprint = buildStyleFingerprint(sessions, { ...profile, id: "profile" });
+// The memo is formal. The writer needs formal prose on record before the engine may change how its sentences are built.
+const fingerprint: StyleFingerprint = buildStyleFingerprint(sessions, { ...profile, id: "profile" }, undefined, [FORMAL_SAMPLE]);
 
 const promptOf = (options: unknown) => (options as { messages: Array<{ content: string }> }).messages[1]!.content;
 const tagged = (prompt: string, tag: string) => prompt.match(new RegExp(`<${tag}>\\n([\\s\\S]*?)\\n</${tag}>`))?.[1] ?? "";
@@ -197,7 +199,7 @@ describe("defect 6: failure is no longer all or nothing", () => {
       if (prompt.includes(stalled.slice(0, 60))) throw new Error("MODEL_CALL_TIMEOUT");
       return { response: answer(prompt, rotate) };
     });
-    const result = await transformWithProfile({ run } as unknown as Ai, MEMO_BLANK_LINES, profile, fingerprint);
+    const result = await transformWithProfile({ run } as unknown as Ai, MEMO_BLANK_LINES, profile, fingerprint, candidateFirst);
     expect(result.sections[2]).toMatchObject({ outcome: "kept_as_source", keptReason: "NO_MODEL_OUTPUT" });
     expect(result.transformed).toContain(stalled);
     expect(result.sections.filter((section) => section.keptReason === "NO_MODEL_OUTPUT")).toHaveLength(1);
@@ -209,7 +211,7 @@ describe("defect 6: failure is no longer all or nothing", () => {
     const result = await transformWithProfile(fakeAi(rotate).ai, MEMO_SINGLE_BREAKS, profile, fingerprint, candidateFirst);
     expect(result.sections.map((section) => section.index)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
     expect(result.sections.map((section) => section.hasHeading)).toEqual([false, true, true, true, true, true, true, true]);
-    for (const section of result.sections) expect(Object.keys(section).every((key) => ["index", "hasHeading", "wordCount", "outputWordCount", "outcome", "keptReason", "closeReason", "modelCalls", "scores", "passive", "faithfulness", "styleJudge"].includes(key))).toBe(true);
+    for (const section of result.sections) expect(Object.keys(section).every((key) => ["index", "hasHeading", "wordCount", "outputWordCount", "outcome", "keptReason", "closeReason", "modelCalls", "scores", "passive", "faithfulness", "styleJudge", "voiceAlignment", "refusedGates"].includes(key))).toBe(true);
     const serialised = JSON.stringify(result.sections);
     for (const word of ["Tavira", "leak", "WRF", "Okonjo"]) expect(serialised).not.toContain(word);
   });

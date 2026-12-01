@@ -8,6 +8,7 @@
  * are never rewritten and never sent to the model.
  */
 
+import { isHardWrapped } from "../src/profile/prose";
 import { isLabelledItem } from "./styleForm";
 
 export type SectionKind = "prose" | "header" | "references";
@@ -31,21 +32,6 @@ export interface DraftSection {
 interface Block { text: string; start: number; end: number }
 
 const wordCount = (text: string) => text.trim().split(/\s+/).filter(Boolean).length;
-const ENDS_SENTENCE = /[.!?;:]["'”’)\]]*$/;
-
-/**
- * Lines of one paragraph that an editor wrapped at a fixed width, as opposed
- * to separate short paragraphs, headings or list items that happen to sit on
- * consecutive lines.
- */
-function isHardWrapped(lines: string[]): boolean {
-  if (lines.length < 2 || lines.some((line) => line.length > 120)) return false;
-  const head = lines.slice(0, -1);
-  if (lines.length === 2) return head[0]!.length >= 60 && !ENDS_SENTENCE.test(head[0]!) && /^\p{Ll}/u.test(lines[1]!);
-  const longest = Math.max(...head.map((line) => line.length)); const shortest = Math.min(...head.map((line) => line.length));
-  const open = head.filter((line) => !ENDS_SENTENCE.test(line)).length;
-  return shortest >= 40 && shortest >= .75 * longest && open >= .6 * head.length && lines.at(-1)!.length <= longest + 10;
-}
 
 /** Paragraph-level blocks with their position in the text. */
 function blocksOf(text: string): Block[] {

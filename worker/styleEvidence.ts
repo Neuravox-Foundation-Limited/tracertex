@@ -1,8 +1,7 @@
-import type { AppUser, CalibrationTaskType, EvidenceRegister, StyleFingerprint, WriterProfile, WritingSample, WritingSession } from "../src/editor/eventTypes";
-import { buildRhythmProfile } from "../src/profile/rhythm";
-import { buildStyleFingerprint, rhythmSourceTexts, selectExemplars, selectRepresentativeExcerpts } from "../src/profile/styleFingerprint";
-import { measureVoice } from "../src/profile/voice";
+import type { AppUser, CalibrationTaskType, EvidenceKind, EvidenceRegister, StyleFingerprint, WriterProfile, WritingSample, WritingSession } from "../src/editor/eventTypes";
+import { buildStyleFingerprint, needsEvidenceRefresh, refreshEvidence, selectExemplars } from "../src/profile/styleFingerprint";
 import { loadActiveProfile } from "./profileApi";
+import { currentThinkingProfile } from "./thinkingProfile";
 
 /**
  * Style evidence held on the server: genuine calibration sessions and the
@@ -15,33 +14,52 @@ interface Statement { bind(...values: unknown[]): Statement; first<T>(): Promise
 export interface EvidenceDatabase { prepare(query: string): Statement }
 
 export const MIN_SAMPLE_WORDS = 100;
+/** A transcript needs more words than prose, since much of speech is filler and repetition. */
+export const MIN_SPOKEN_WORDS = 300;
 export const MAX_SAMPLE_CHARACTERS = 20_000;
+/** Transcripts run long. */
+export const MAX_SPOKEN_CHARACTERS = 200_000;
 export const MAX_SAMPLES_PER_USER = 20;
 
 const wordCount = (text: string) => text.trim().split(/\s+/).filter(Boolean).length;
 const isRegister = (value: unknown): value is EvidenceRegister => value === "formal" || value === "informal";
 
-export interface SampleSummary { id: string; register: EvidenceRegister; wordCount: number; createdAt: string }
-export type SampleValidation = { ok: true; text: string; register: EvidenceRegister } | { ok: false; status: number; error: string };
+export interface SampleSummary { id: string; register: EvidenceRegister; kind: EvidenceKind; wordCount: number; createdAt: string }
+export type SampleValidation = { ok: true; text: string; register: EvidenceRegister; kind: EvidenceKind } | { ok: false; status: number; error: string };
 
-/** A sample is accepted only with the user's statement that it is their own unassisted writing. */
+/** True for the error D1 raises when migration 0005 has not been applied yet. */
+const missingKindColumn = (error: unknown): boolean => error instanceof Error && /no such column: kind|no column named kind/i.test(error.message);
+const kindOf = (value: unknown): EvidenceKind => value === "spoken" || value === "edited" ? value : "written";
+
+/**
+ * A sample is accepted only with the user's statement that it is their own:
+ * unassisted writing, or a transcript of their own speech. The form sends
+ * register "spoken" for a transcript. It is stored as kind "spoken" with the
+ * informal register. Kind "edited" is speech the user then edited into prose,
+ * and it takes a formal or informal register like written text.
+ */
 export function validateSample(body: Record<string, unknown>): SampleValidation {
-  if (body.attestedOwn !== true) return { ok: false, status: 400, error: "Confirm that this is your own writing, written without AI." };
-  if (!isRegister(body.register)) return { ok: false, status: 400, error: "Choose formal or informal." };
+  const spoken = body.register === "spoken" || body.kind === "spoken";
+  if (body.attestedOwn !== true) return { ok: false, status: 400, error: spoken ? "Confirm that this is a transcript of your own speech." : "Confirm that this is your own writing, written without AI." };
+  if (body.kind !== undefined && body.kind !== "written" && body.kind !== "spoken" && body.kind !== "edited") return { ok: false, status: 400, error: "Choose written, spoken or edited." };
+  if (!spoken && !isRegister(body.register)) return { ok: false, status: 400, error: "Choose formal, informal or spoken." };
   const text = typeof body.text === "string" ? body.text.replace(/\r\n?/g, "\n").trim() : "";
-  if (wordCount(text) < MIN_SAMPLE_WORDS) return { ok: false, status: 400, error: `A sample needs at least ${MIN_SAMPLE_WORDS} words.` };
-  if (text.length > MAX_SAMPLE_CHARACTERS) return { ok: false, status: 413, error: `A sample can be at most ${MAX_SAMPLE_CHARACTERS.toLocaleString("en")} characters.` };
-  return { ok: true, text, register: body.register };
+  const minimum = spoken ? MIN_SPOKEN_WORDS : MIN_SAMPLE_WORDS; const maximum = spoken ? MAX_SPOKEN_CHARACTERS : MAX_SAMPLE_CHARACTERS;
+  if (wordCount(text) < minimum) return { ok: false, status: 400, error: `${spoken ? "A transcript" : "A sample"} needs at least ${minimum} words.` };
+  if (text.length > maximum) return { ok: false, status: 413, error: `${spoken ? "A transcript" : "A sample"} can be at most ${maximum.toLocaleString("en")} characters.` };
+  return spoken ? { ok: true, text, register: "informal", kind: "spoken" } : { ok: true, text, register: body.register as EvidenceRegister, kind: kindOf(body.kind) };
 }
 
 export async function listSamples(db: EvidenceDatabase, userId: string): Promise<SampleSummary[]> {
-  const rows = await db.prepare("SELECT id, register, word_count, created_at FROM writing_samples WHERE user_id = ? ORDER BY created_at DESC").bind(userId).all<{ id: string; register: EvidenceRegister; word_count: number; created_at: string }>();
-  return rows.results.map((row) => ({ id: row.id, register: row.register, wordCount: row.word_count, createdAt: row.created_at }));
+  const read = (columns: string) => db.prepare(`SELECT ${columns} FROM writing_samples WHERE user_id = ? ORDER BY created_at DESC`).bind(userId).all<{ id: string; register: EvidenceRegister; kind?: string; word_count: number; created_at: string }>();
+  const rows = await read("id, register, kind, word_count, created_at").catch((error: unknown) => { if (!missingKindColumn(error)) throw error; return read("id, register, word_count, created_at"); });
+  return rows.results.map((row) => ({ id: row.id, register: row.register, kind: kindOf(row.kind), wordCount: row.word_count, createdAt: row.created_at }));
 }
 
 export async function loadSamples(db: EvidenceDatabase, userId: string): Promise<WritingSample[]> {
-  const rows = await db.prepare("SELECT id, register, text, created_at FROM writing_samples WHERE user_id = ? ORDER BY created_at DESC").bind(userId).all<{ id: string; register: EvidenceRegister; text: string; created_at: string }>();
-  return rows.results.map((row) => ({ id: row.id, register: row.register, text: row.text, createdAt: row.created_at }));
+  const read = (columns: string) => db.prepare(`SELECT ${columns} FROM writing_samples WHERE user_id = ? ORDER BY created_at DESC`).bind(userId).all<{ id: string; register: EvidenceRegister; kind?: string; text: string; created_at: string }>();
+  const rows = await read("id, register, kind, text, created_at").catch((error: unknown) => { if (!missingKindColumn(error)) throw error; return read("id, register, text, created_at"); });
+  return rows.results.map((row) => ({ id: row.id, register: row.register, kind: kindOf(row.kind), text: row.text, createdAt: row.created_at }));
 }
 
 export type AddSampleResult = { ok: true; sample: SampleSummary } | { ok: false; status: number; error: string };
@@ -52,8 +70,15 @@ export async function addSample(db: EvidenceDatabase, userId: string, body: Reco
   const existing = await db.prepare("SELECT COUNT(*) AS total FROM writing_samples WHERE user_id = ?").bind(userId).first<{ total: number }>();
   if ((existing?.total ?? 0) >= MAX_SAMPLES_PER_USER) return { ok: false, status: 409, error: `You can keep up to ${MAX_SAMPLES_PER_USER} samples. Delete one to add another.` };
   const words = wordCount(valid.text);
-  await db.prepare("INSERT INTO writing_samples (id, user_id, register, text, word_count, attested_own, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)").bind(id, userId, valid.register, valid.text, words, now).run();
-  return { ok: true, sample: { id, register: valid.register, wordCount: words, createdAt: now } };
+  try {
+    await db.prepare("INSERT INTO writing_samples (id, user_id, register, kind, text, word_count, attested_own, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?)").bind(id, userId, valid.register, valid.kind, valid.text, words, now).run();
+  } catch (error) {
+    // The kind column arrives with migration 0005. Until it is applied, written samples are stored as before and other kinds have to wait.
+    if (!missingKindColumn(error)) throw error;
+    if (valid.kind !== "written") return { ok: false, status: 409, error: "Spoken transcripts cannot be saved yet. Please try again later." };
+    await db.prepare("INSERT INTO writing_samples (id, user_id, register, text, word_count, attested_own, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)").bind(id, userId, valid.register, valid.text, words, now).run();
+  }
+  return { ok: true, sample: { id, register: valid.register, kind: valid.kind, wordCount: words, createdAt: now } };
 }
 
 /** Deletes the sample only if it belongs to this user. Returns whether a row was removed. */
@@ -115,7 +140,7 @@ function measuredPatterns(fingerprint: StyleFingerprint, sessions: WritingSessio
   };
 }
 
-export interface RebuildResult { rebuilt: boolean; version?: number; sessions?: number; samples?: number; sourceWordCount?: number; summaryRefreshed?: boolean }
+export interface RebuildResult { rebuilt: boolean; version?: number; sessions?: number; samples?: number; sourceWordCount?: number; summaryRefreshed?: boolean; thinkingProfileRefreshed?: boolean }
 
 /**
  * Builds a new fingerprint version from everything the server holds for this
@@ -136,21 +161,26 @@ export async function rebuildFingerprint(db: EvidenceDatabase, ai: Ai, user: Pic
   else if (!refresh && previous) { fingerprint.rhetoricalPatterns = previous.rhetoricalPatterns; fingerprint.confidence.rhetoricalPatterns = previous.confidence.rhetoricalPatterns; }
   else { fingerprint.rhetoricalPatterns = measuredPatterns(fingerprint, sessions); fingerprint.confidence.rhetoricalPatterns = 0; }
   fingerprint.confidence.overall = Math.round((fingerprint.confidence.statistics + fingerprint.confidence.exemplars + fingerprint.confidence.rhetoricalPatterns) / 3);
+  // The thinking profile comes from spoken samples alone. It is rebuilt with
+  // one model call when that set changes and is otherwise carried forward.
+  const thinking = await currentThinkingProfile(ai, samples, previous?.thinkingProfile);
+  if (thinking.profile) fingerprint.thinkingProfile = thinking.profile; else delete fingerprint.thinkingProfile;
   const fingerprintId = crypto.randomUUID();
   await db.prepare("INSERT INTO style_fingerprints (id, user_id, writer_profile_id, version, fingerprint_json, source_session_count, source_word_count, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(fingerprintId, user.id, profile.id, fingerprint.version, JSON.stringify({ ...fingerprint, id: fingerprintId, writerProfileId: profile.id }), fingerprint.sourceSessionIds.length, fingerprint.sourceWordCount, fingerprint.createdAt, fingerprint.updatedAt).run();
-  return { rebuilt: true, version: fingerprint.version, sessions: sessions.length, samples: samples.length, sourceWordCount: fingerprint.sourceWordCount, summaryRefreshed: Boolean(synthesized) };
+  return { rebuilt: true, version: fingerprint.version, sessions: sessions.length, samples: samples.length, sourceWordCount: fingerprint.sourceWordCount, summaryRefreshed: Boolean(synthesized), thinkingProfileRefreshed: thinking.refreshed };
 }
 
 /**
- * Fingerprints stored before rhythm or voice were measured also hold a thin
- * excerpt pool. All three are rebuilt in memory from the same genuine sessions
- * and samples, so existing writers benefit without recalibrating or a migration.
+ * A fingerprint stored under older rules measured rhythm on unfiltered text,
+ * counted headings and wrapped lines as sentences, and held a thin excerpt
+ * pool. Its text-derived statistics are rebuilt in memory from the same
+ * sessions and samples before use, so existing writers benefit without
+ * recalibrating or a migration. Everything else, the thinking profile
+ * included, is kept as stored.
  */
 export async function withCurrentEvidence(db: EvidenceDatabase, userId: string, fingerprint: StyleFingerprint): Promise<StyleFingerprint> {
-  if (fingerprint.statistics.rhythm && fingerprint.statistics.voice) return fingerprint;
+  if (!needsEvidenceRefresh(fingerprint)) return fingerprint;
   const [sessions, samples] = await Promise.all([loadEligibleSessions(db, userId), loadSamples(db, userId)]);
   if (!sessions.length && !samples.length) return fingerprint;
-  const texts = [...rhythmSourceTexts(sessions), ...samples.map((sample) => sample.text)];
-  const excerpts = selectRepresentativeExcerpts([...sessions], samples);
-  return { ...fingerprint, statistics: { ...fingerprint.statistics, rhythm: buildRhythmProfile(texts), voice: measureVoice(texts) }, representativeExcerpts: excerpts.length ? excerpts : fingerprint.representativeExcerpts };
+  return refreshEvidence(fingerprint, sessions, samples);
 }

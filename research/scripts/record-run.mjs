@@ -24,9 +24,10 @@ const numbers = (object, keys) => Object.fromEntries(keys.map((key) => [key, num
 // "below_movement_floor" is the outcome used before 1 December 2026, kept so older responses still record.
 const OUTCOMES = ["transformed", "close_to_source", "kept_as_source", "below_movement_floor", "preserved"];
 const KEPT_REASONS = ["NO_MODEL_OUTPUT", "NO_SAFE_CANDIDATE", "GLOBAL_VALIDATION", "FAITHFULNESS"];
-const CLOSE_REASONS = ["VERBATIM", "STYLE_JUDGE", "FAITHFULNESS_REVERTED", "MOSTLY_VERBATIM", "STYLE_TIE"];
+const CLOSE_REASONS = ["VERBATIM", "STYLE_JUDGE", "FAITHFULNESS_REVERTED", "MOSTLY_VERBATIM", "STYLE_TIE", "ONE_VOICE"];
+const GATES = ["FACT", "NAME", "FIRST_PERSON", "STANCE", "NEGATION", "SEQUENCE", "CONTRAST", "CAUSE_ADDED", "CAUSE_LOST", "LIMIT", "ENUMERATION", "LENGTH", "COVERAGE", "BOUNDARIES", "OVER_SPLIT", "PARAGRAPHS", "VOICE", "LIST_ORDER", "CONJUNCTION_CHAIN", "LABEL", "MOOD", "SCORING_ERROR"];
 const FAITHFULNESS_STATUS = ["checked", "unchecked", "not_needed"];
-const FAITHFULNESS_KINDS = ["new_assertion", "agent", "strength", "examples", "cause_condition_qualifier", "dropped", "other"];
+const FAITHFULNESS_KINDS = ["new_assertion", "agent", "strength", "examples", "cause_condition_qualifier", "connective", "pronoun", "dropped", "other"];
 const JUDGE_WINNERS = ["candidate", "source", "tie", "unavailable"];
 const REASONS = ["LOW_MOVEMENT", "LOW_STRUCTURAL_MOVEMENT", "SOURCE_SENTENCES_RETAINED"];
 const label = (value, allowed) => allowed.includes(value) ? value : undefined;
@@ -55,7 +56,14 @@ const record = {
   belowMovementFloor: typeof response.belowMovementFloor === "boolean" ? response.belowMovementFloor : undefined,
   closeToSource: typeof response.closeToSource === "boolean" ? response.closeToSource : undefined,
   passive: response.passive ? numbers(response.passive, ["source", "output", "writer"]) : undefined,
-  evidence: response.evidence ? { available: numbers(response.evidence.available, ["words", "excerpts", "sources", "formalWords", "informalWords"]), sent: numbers(response.evidence.sent, ["words", "excerpts", "formalWords", "informalWords"]) } : undefined,
+  evidence: response.evidence ? {
+    available: numbers(response.evidence.available, ["words", "excerpts", "sources", "formalWords", "informalWords"]), sent: numbers(response.evidence.sent, ["words", "excerpts", "formalWords", "informalWords"]),
+    words: response.evidence.words ? { written: numbers(response.evidence.words.written, ["formal", "informal"]), edited: numbers(response.evidence.words.edited, ["formal", "informal"]), spoken: number(response.evidence.words.spoken) } : undefined,
+    thinkingObservations: number(response.evidence.thinkingObservations),
+    rhythm: response.evidence.rhythm ? { basis: label(response.evidence.rhythm.basis, ["matching_register", "combined", "source_draft"]), register: label(response.evidence.rhythm.register, ["formal", "informal"]), sentenceCount: number(response.evidence.rhythm.sentenceCount), quantiles: response.evidence.rhythm.quantiles ? numbers(response.evidence.rhythm.quantiles, ["p10", "p25", "p50", "p75", "p90"]) : undefined, shortSentenceShare: number(response.evidence.rhythm.shortSentenceShare) } : undefined,
+  } : undefined,
+  oneVoice: response.oneVoice ? { basis: label(response.oneVoice.basis, ["unchanged_sections", "source_document"]), reference: numbers(response.oneVoice.reference, ["sentences", "median", "shortShare"]), ...numbers(response.oneVoice, ["outliers", "harmonised", "returnedSource"]) } : undefined,
+  corpusFilter: response.corpus ? { ...numbers(response.corpus, ["wordsBefore", "wordsAfter"]), dropped: numbers(response.corpus.dropped, ["heading", "list", "table", "caption", "reference", "short", "no_sentence_end"]), before: { quantiles: numbers(response.corpus.before.quantiles, ["p10", "p25", "p50", "p75", "p90"]), shortSentenceShare: number(response.corpus.before.shortSentenceShare) }, after: { quantiles: numbers(response.corpus.after.quantiles, ["p10", "p25", "p50", "p75", "p90"]), shortSentenceShare: number(response.corpus.after.shortSentenceShare) } } : undefined,
   retried: typeof response.retried === "boolean" ? response.retried : undefined,
   movement: response.movement ? { ...numbers(response.movement, ["sentenceRetention", "exactSentenceRetention", "lexicalChange", "clauseOrderChange", "boundaryChange", "openingChange", "paragraphRestructure", "structuralScore", "movementScore"]), tooLightReasons: (response.movement.tooLightReasons ?? []).map((reason) => label(reason, REASONS)).filter(Boolean) } : undefined,
   sections: Array.isArray(response.sections) ? response.sections.map((section) => ({
@@ -64,6 +72,8 @@ const record = {
     passive: section.passive ? numbers(section.passive, ["source", "output", "writer"]) : undefined,
     faithfulness: section.faithfulness ? { status: label(section.faithfulness.status, FAITHFULNESS_STATUS), ...numbers(section.faithfulness, ["flagged", "revertedSentences"]), kinds: (section.faithfulness.kinds ?? []).map((kind) => label(kind, FAITHFULNESS_KINDS)).filter(Boolean) } : undefined,
     styleJudge: section.styleJudge ? { winner: label(section.styleJudge.winner, JUDGE_WINNERS), confidence: number(section.styleJudge.confidence) } : undefined,
+    refusedGates: Array.isArray(section.refusedGates) ? section.refusedGates.map((gate) => label(gate, GATES)).filter(Boolean) : undefined,
+    voiceAlignment: section.voiceAlignment ? { action: label(section.voiceAlignment.action, ["harmonised", "returned_source"]), before: numbers(section.voiceAlignment.before, ["sentences", "median", "shortShare"]), after: numbers(section.voiceAlignment.after, ["sentences", "median", "shortShare"]) } : undefined,
   })) : undefined,
 };
 

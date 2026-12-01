@@ -1,0 +1,53 @@
+{
+  "label": "production-formal-sample-unfiltered",
+  "date": "2026-12-01",
+  "commit": "1d3b628",
+  "workerVersion": "9572bd13-ff00-4632-a57d-d9ef597c6cb0",
+  "environment": "production (tracertext.com), signed-in owner, real profile",
+  "document": "private real briefing note, 1,050 words, not in the repo",
+  "writer": "owner's real profile",
+  "experiment": "evidence size",
+  "condition": "one formal sample added (1,793 words as pasted), measured before the running-prose filter existed",
+  "status": "completed",
+  "model": "@cf/google/gemma-4-26b-a4b-it",
+  "fingerprintVersion": 3,
+  "wallTimeMs": 25000,
+  "modelCalls": 23,
+  "neurons": 461,
+  "movement": {
+    "exactSentenceRetention": 0.762
+  },
+  "styleJudge": {
+    "bySection": {
+      "1": {
+        "winner": "candidate",
+        "confidence": 0.9
+      },
+      "2": {
+        "winner": "source",
+        "confidence": 0.85
+      },
+      "3": {
+        "winner": "source",
+        "confidence": 0.85
+      },
+      "4": {
+        "winner": "candidate",
+        "confidence": 0.7
+      },
+      "6": {
+        "winner": "tie"
+      }
+    }
+  },
+  "humanReading": {
+    "reader": "owner, manual read",
+    "findings": [
+      "one section split into very short sentences, often 5 to 9 words, with repeated demonstrative follow-ons",
+      "two voices in one document: one staccato section and several untouched long-sentence sections",
+      "one sequence marker replaced by an additive connective, passing every check",
+      "one unclear pronoun introduced where a noun phrase was split off"
+    ]
+  },
+  "source": "Summary figures reported by the owner. The full response was not saved."
+}

@@ -103,3 +103,33 @@ Why: the fingerprint held one excerpt per task type from 340 words of server-sid
 Decision (1 December 2026): `@cf/google/gemma-4-26b-a4b-it` remains the default.
 
 Why: on the real document, under one fixed faithfulness judge, its output had 0 residual flags against 11 for `@cf/qwen/qwen3.8-27b` and 8 for `@cf/openai/gpt-oss-120b`. It used about 400 neurons per run against about 2,100 and 2,000, and finished in about half the time. The free allocation is 10,000 neurons a day, which is about 24 runs on Gemma and 4 on either candidate. The rule was to switch only for a clear gain in faithfulness and likeness inside the free allocation, and neither candidate showed one.
+
+## D18. Pasted samples are filtered to running prose
+
+Decision (1 December 2026): before any text feeds rhythm, voice or the excerpt pool, it is reduced to running prose. Lines broken at a fixed width are rejoined. Headings, bullet and numbered list lines, table-like lines, captions, reference entries, lines with no sentence-ending mark and lines under eight words are dropped. The same filter applies to calibration text. Fingerprints stored under the older rules are refreshed in memory before use.
+
+Why: after the owner added one formal sample, a section of the output came back in sentences of 5 to 9 words. The writer's formal evidence measured a median of 10 words per sentence with 39% short sentences. Filtered, the same evidence measures a median of 24 with 6% short. The sample had been pasted with lines broken at 60 to 100 characters, and every broken line counted as a sentence, as did every heading. The engine was matching a writer who does not exist.
+
+## D19. Sentence architecture comes from written evidence in the draft's register, or from the draft
+
+Decision (1 December 2026): rhythm is measured per register. A formal draft is built toward the writer's formal prose and an informal one toward their informal prose, once that register holds about 300 words of running prose. A draft of no clear register uses all the written prose together on the same condition. With too little evidence the source draft's sentence boundaries stand, the construction pass is skipped, and only expression changes. A candidate whose median sentence length falls below the writer's lower quartile for the register, or whose share of short sentences exceeds the writer's by more than 0.1, is refused.
+
+Why: a writer's informal sentences are not evidence of how they write a briefing note. Guessing at architecture from the wrong register, or from 164 words, changes the text for no reason the writer would recognise. Leaving boundaries alone is the honest default.
+
+## D20. One voice per document
+
+Decision (1 December 2026): after sections are chosen, each rewritten section's median sentence length and share of short sentences are compared with the sections that came back unchanged (or with the whole source when too few did). A section more than 6 words or 0.2 away, and further away than its own source was, gets one constrained pass that only rejoins what was split. If that does not bring it into line, its source is returned. The metadata records what was done.
+
+Why: sections are generated independently, and the style judge accepts some rewrites and rejects others. The result was one staccato section among untouched long-sentence sections. A reader should not be able to tell which sections were rewritten.
+
+## D21. Speech shows how a person argues, never how they build sentences
+
+Decision (1 December 2026): a transcript of the user talking is stored as spoken evidence. It is cleaned of fillers, repeats, false starts and tag questions, and its punctuation and sentence boundaries are discarded, because they are the transcriber's. One model call per change to the spoken corpus turns it into a cached thinking profile: observations on how the speaker opens a point, orders claim and reason, uses examples, signals emphasis, commits or qualifies, and which plain words and connectives they prefer, each with the number of times it was seen. No inference about personality, identity or psychology is kept. The voice pass and the style judge use the profile. Spoken text is never an exemplar and never feeds rhythm, punctuation or sentence length.
+
+Why: most people can talk for five minutes far more easily than they can find 600 words of their own unassisted formal prose, so speech is the most available evidence of a person's own voice. What survives transcription is vocabulary and the shape of an argument. Sentence structure does not. Keeping the two apart also keeps the study clean: speech, written text and edited speech are counted and reported separately.
+
+## D22. Order words are protected, and the judge reads connectives and pronouns
+
+Decision (1 December 2026): "then", "next", "first", "finally", "after", "before", "afterwards" and "subsequently" may not be dropped. The faithfulness judge has two more categories: a connective that changed the logical relation, and an unclear pronoun reference.
+
+Why: a production run turned "then address X" into "Moreover, address X" and passed every check, and split a noun phrase into a sentence beginning "They". Both read smoothly and both change what the text says.

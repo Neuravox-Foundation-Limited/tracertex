@@ -34,6 +34,9 @@ describe("faithfulness judge: prompt and parser", () => {
   it("reads strict JSON into zero-based sentence indices", () => {
     expect(parseFaithfulness('{"flags":[{"output":2,"source":1,"kind":"agent"},{"output":null,"source":3,"kind":"dropped"}]}', 4, 4)).toEqual({ flags: [{ output: 1, source: 0, kind: "agent" }, { output: undefined, source: 2, kind: "dropped" }] });
     expect(parseFaithfulness('{"flags":[]}', 4, 4)).toEqual({ flags: [] });
+    // Seen live: with nothing to flag the model sometimes replies with an empty object or an empty list.
+    expect(parseFaithfulness("{}", 4, 4)).toEqual({ flags: [] });
+    expect(parseFaithfulness("[]", 4, 4)).toEqual({ flags: [] });
   });
 
   it("tolerates code fences, surrounding prose, a bare array, string numbers and other key names", () => {

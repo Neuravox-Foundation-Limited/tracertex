@@ -1,0 +1,70 @@
+{
+  "label": "owner-corpus-running-prose-filter",
+  "date": "2026-12-01",
+  "environment": "production D1, read once, numbers only",
+  "note": "Measured with the filter in this commit. No text was kept.",
+  "formal": {
+    "texts": 2,
+    "wordsBefore": 1969,
+    "wordsAfter": 1334,
+    "droppedLines": {
+      "heading": 26,
+      "short": 5,
+      "no_sentence_end": 15,
+      "list": 0,
+      "table": 0,
+      "caption": 0,
+      "reference": 0
+    },
+    "before": {
+      "sentences": 178,
+      "quantiles": {
+        "p10": 3,
+        "p25": 5,
+        "p50": 10,
+        "p75": 14,
+        "p90": 20
+      },
+      "shortSentenceShare": 0.39
+    },
+    "after": {
+      "sentences": 49,
+      "quantiles": {
+        "p10": 12,
+        "p25": 19,
+        "p50": 24,
+        "p75": 31,
+        "p90": 41
+      },
+      "shortSentenceShare": 0.06
+    }
+  },
+  "informal": {
+    "texts": 1,
+    "wordsBefore": 164,
+    "wordsAfter": 164,
+    "before": {
+      "sentences": 7,
+      "quantiles": {
+        "p10": 10,
+        "p25": 15,
+        "p50": 15,
+        "p75": 25,
+        "p90": 44
+      },
+      "shortSentenceShare": 0.14
+    },
+    "after": {
+      "sentences": 7,
+      "quantiles": {
+        "p10": 10,
+        "p25": 15,
+        "p50": 15,
+        "p75": 25,
+        "p90": 44
+      },
+      "shortSentenceShare": 0.14
+    }
+  },
+  "finding": "The pasted formal sample is broken at a fixed width, with lines of 60 to 100 characters. Each broken line was counted as a sentence, and so were headings. Rejoining the lines and dropping non-prose lines moves the formal median from 10 words to 24."
+}

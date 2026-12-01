@@ -175,3 +175,38 @@ Entries up to and including the first real-document run were reconstructed on 1 
 - Hypothesis: none about style. The labels now describe what happened, and each run records the evidence condition it ran under, which the evidence-size experiment needs.
 - Metrics: 158 tests passing (155 before). Under the new rule the baseline run above would report 1 section transformed at most.
 - Outcome: passed.
+
+## 2026-12-01 · Evidence-size experiment: one formal sample added, measured before filtering
+
+- Commit: 1d3b628. Worker version: 9572bd13-ff00-4632-a57d-d9ef597c6cb0. Run file: `runs/2026-12-01-production-formal-sample-unfiltered.json`.
+- Change: none to the engine. The owner added one formal writing sample of 1,793 words. The fingerprint moved to version 3.
+- Hypothesis: with formal evidence of the writer, the style judge separates rewrite from source, and more sections are rewritten.
+- Metrics: HTTP 200, 25 seconds, 23 model calls, 461 neurons. Exact sentence retention 0.762. Style judge: the rewrite won two sections (0.9 and 0.7), the source won two (0.85 each), one tie. Against the thin informal baseline (1 win, 4 ties) the judge now decides four of five sections.
+- Human reading (the owner): failed on voice. One section of 179 words came back in sentences of 5 to 9 words with repeated "This includes" follow-ons. The document read in two voices. A sequence marker became an additive connective and passed every check. An unclear pronoun was introduced where a noun phrase was split off.
+- Outcome: more evidence made the judge decisive, and it also exposed that the evidence was being measured wrongly. See the next entry.
+
+## 2026-12-01 · Running prose, register-specific rhythm, one voice, spoken evidence
+
+- Commit: this commit and the ones around it (parent 1d3b628). Hashes and Worker version are in the deploy entry that follows.
+- Change:
+  - Evidence is filtered to running prose before it is measured or shown. Lines broken at a fixed width are rejoined.
+  - Rhythm is kept per register. The draft's register picks the profile, on about 300 words of prose. With less, sentence boundaries stay as the source has them and only expression changes.
+  - New gates: over-splitting (median below the writer's lower quartile, or too many short sentences), fixed boundaries when there is no matching evidence, and dropped sequence markers. New fluency penalties: repeated demonstrative openings and short tail restatements.
+  - The faithfulness judge gains "connective" and "pronoun".
+  - One voice: an out-of-line rewritten section gets one constrained pass, and failing that its source.
+  - Spoken evidence: a "Spoken" tag, transcript cleaning, a cached thinking profile used by the voice pass and the style judge. Migration 0005 adds a `kind` column.
+  - Metadata: evidence words by kind and register, the rhythm quantiles that governed, one-voice actions, and the gate codes that refused candidates.
+- Hypothesis: the over-splitting came from mismeasured evidence. Measured on running prose, the writer's formal rhythm is long, the engine stops chopping, and the document reads in one voice.
+- Metrics, the owner's corpus (read once from production, numbers only, file `runs/2026-12-01-owner-corpus-running-prose-filter.json`):
+  - Formal: 1,969 words before and 1,334 after. Sentence length quantiles p10/p25/p50/p75/p90 were 3/5/10/14/20 and are 12/19/24/31/41. Short-sentence share was 0.39 and is 0.06.
+  - Informal: 164 words before and after. Quantiles 10/15/15/25/44 and short-sentence share 0.14, unchanged.
+  - The formal sample is broken at a fixed width. Rejoining lines accounts for most of the change, and dropped headings for the rest.
+- Metrics, private real note, local runs, stand-in corpus with a messy pasted formal report (526 words, 444 after filtering, median 7 before and 32 after):
+  - Filtered: HTTP 200, 18.1 seconds, 22 calls, 462 neurons, 1,051 words out. The over-splitting gate refused candidates in 2 sections, the contrast gate in 2, the created-cause gate in 1 and the list-order gate in 1. Exact sentence retention 0.976. Every section came back close to source. Run file: `runs/2026-12-01-local-task3-filtered.json`.
+  - Unfiltered control (rhythm measured the old way, median 7, short share 0.57): 17.5 seconds, 21 calls, 453 neurons. No over-splitting refusals, since chopped text matched the mismeasured writer. The faithfulness judge flagged 8 sentences in three sections, 3 of them as unclear pronouns, and the style judge then preferred the source in those three sections. Run file: `runs/2026-12-01-local-task3-unfiltered-control.json`.
+  - Filtered with a 426 word stand-in transcript: 26.3 seconds, 22 calls, 486 neurons. The thinking profile held 7 observations, one per aspect, every one with a count of 2. One section transformed, five close to source. Run file: `runs/2026-12-01-local-task3-filtered-with-spoken.json`.
+  - One voice: 0 sections out of line in all three runs, because the gates stopped chopped text before that stage. The stage is covered by tests.
+  - Tests: 226 passing (158 before).
+  - Migration 0005 (one added column) is written and tested locally. It has not been applied to production. Sample storage works with or without the column, and only saving a spoken transcript waits for it.
+- Outcome: passed on the stated aims. No chopped section, one voice, faithful. The cost is plain in the numbers: with a stand-in writer whose formal rhythm is close to the document's, the engine now changes almost nothing. Whether it finds real differences to apply depends on the owner's evidence, whose formal median of 24 words is longer than this document's.
+- Open questions: a thinking profile from 426 words is generic, and counts of exactly 2 suggest the model is reporting the minimum it was asked for. It needs a real transcript of some length before it can be judged.

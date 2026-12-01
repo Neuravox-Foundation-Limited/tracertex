@@ -19,7 +19,7 @@ describe("voice", () => {
     expect(compareVoice(source, flipped, .1)).toMatchObject({ sourceShare: 0, outputShare: .75, excessive: true });
     expect(assessSafety(source, flipped, { writerPassiveShare: .1 }).valid).toBe(false);
     expect(assessSafety(source, flipped, { writerPassiveShare: .1 }).warnings.join(" ")).toContain("uses the passive in 3 sentences where the source uses it in 0");
-    expect(assessForm(source, flipped, .1).corrections.join(" ")).toContain("Put them back in the active voice");
+    expect(assessForm(source, flipped, { writerPassiveShare: .1 }).corrections.join(" ")).toContain("Put them back in the active voice");
   });
 
   it("allows passives the writer habitually uses, and passives the source already had", () => {
