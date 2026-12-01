@@ -146,3 +146,12 @@ Entries up to and including the first real-document run were reconstructed on 1 
   - `@cf/openai/gpt-oss-120b` with low reasoning effort and 1,500 extra tokens per call: 33.7 seconds, 24 calls, 2,028 neurons, 1,050 words out, 2 transformed and 4 close to source by its own style judge, movement 0.065. It replaced ordinary hyphens with non-breaking ones. Residual flags under the fixed judge: 8. Without the extra tokens its replies were empty, because reasoning used the whole limit.
   - The fixed judge was Gemma, which caught 6 of 6 invented slips. Qwen also caught 6 of 6 as a judge.
 - Outcome: no switch. Neither candidate was clearly better on faithfulness or likeness, each cost about five times the neurons, and each took about twice as long. Most residual flags on the candidates were "dropped", raised where a "while" clause was split into its own sentence, so the gap is partly the judge's strictness about that one construction. Run files: `runs/2026-12-01-local-task2-model-*.json`.
+
+## 2026-12-01 · Likeness and faithfulness release deployed
+
+- Commits: 298d253 (evidence), cd891e8 (engine, judges, sample storage), 36ad8e4 (Add my writing, backfill).
+- Worker version: bb52b19e-491c-415c-9b4c-543b77b056b1, created 08:38 UTC. This entry is a documentation commit and triggers one more build of the same code.
+- Change: migration `0004_writing_samples.sql` was applied to the production D1 database before the push. No engine change beyond the commits above.
+- Hypothesis: none. Deployment record.
+- Metrics: "Workers Builds: tracertext" check completed with success on 36ad8e4. The `writing_samples` table and its index exist in production with 0 rows. Signed out, the site root, `/api/health` and `/api/writing-samples` each answer 302 to the Access login.
+- Outcome: deployed. The production run with the real profile is still to be done. Its questions are whether the style judge prefers the rewrite when it has the real writer's examples, and how many sections come back close to source.
