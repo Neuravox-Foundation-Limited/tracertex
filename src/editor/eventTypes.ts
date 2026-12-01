@@ -99,6 +99,19 @@ export interface WritingSession {
   styleEligible?: boolean;
 }
 
+/** How a piece of style evidence is written. Calibration tasks are mapped onto it; pasted samples state it. */
+export type EvidenceRegister = "formal" | "informal";
+
+/**
+ * Writing the user wrote themselves, without AI, and pasted in as extra style
+ * evidence. Language only: it has no keystrokes, so it never informs the
+ * interaction or composition profile.
+ */
+export interface WritingSample { id: string; register: EvidenceRegister; text: string; createdAt: string }
+
+/** Grammatical voice measured from prose: the share of sentences with a passive construction. */
+export interface VoiceProfile { sentenceCount: number; passiveSentences: number; passiveShare: number }
+
 export type OpeningType = "subject" | "firstPerson" | "connective" | "subordinate" | "prepositional" | "participial";
 
 export interface RhythmProfile {
@@ -139,6 +152,8 @@ export interface StyleFingerprint {
     commonPhrases: string[];
     /** Sentence architecture measured from genuine prose; absent on fingerprints stored before it existed. */
     rhythm?: RhythmProfile;
+    /** Active and passive habit measured from genuine prose; absent on fingerprints stored before it existed. */
+    voice?: VoiceProfile;
   };
   rhetoricalPatterns: {
     sentenceConstruction: string[];
@@ -149,7 +164,10 @@ export interface StyleFingerprint {
     lexicalPreferences: string[];
     avoidedPatterns: string[];
   };
-  representativeExcerpts: Array<{ sessionId: string; taskType: CalibrationTaskType; text: string }>;
+  /** A pool of whole-sentence excerpts, several per session or sample. Each request draws from it by register. */
+  representativeExcerpts: Array<{ sessionId: string; taskType: CalibrationTaskType | "sample"; register?: EvidenceRegister; text: string }>;
+  /** Pasted writing samples that contributed, by id. */
+  sourceSampleIds?: string[];
   confidence: { statistics: number; rhetoricalPatterns: number; exemplars: number; overall: number };
 }
 

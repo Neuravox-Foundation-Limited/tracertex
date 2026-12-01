@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { WriterProfile, WritingSession } from "../editor/eventTypes";
 import { buildRhythmProfile, openingType } from "./rhythm";
-import { buildStyleFingerprint, excerptFrom, heuristicExemplarRetriever, rhythmSourceTexts } from "./styleFingerprint";
+import { buildStyleFingerprint, EXEMPLAR_WORD_BUDGET, excerptFrom, excerptsFrom, heuristicExemplarRetriever, rhythmSourceTexts, selectExemplars } from "./styleFingerprint";
 
 const profile = { id: "profile", version: 1, createdAt: "2026-01-01", updatedAt: "2026-01-01", sampleSessions: 4, sampleWords: 700, sampleEvents: 20, interaction: { medianInputIntervalMs: 0, inputIntervalDistribution: [], medianBurstLength: 0, burstLengthDistribution: [], medianPauseMs: 0, pauseDistribution: [], deletionRate: 0, replacementRate: 0, cursorReturnRate: 0, selectionRate: 0, undoRate: 0 }, linguistic: { meanSentenceWords: 15, sentenceLengthDistribution: [], meanParagraphWords: 70, paragraphLengthDistribution: [], punctuationFrequency: {}, commonWords: [], commonPhrases: [] }, composition: { sentenceRevisionRate: 0, paragraphRevisionRate: 0, expansionRate: 0, compressionRate: 0, phraseReplacementRate: 0 }, confidence: { overall: 37, interaction: 37, linguistic: 37, composition: 37, explanation: "Measured" } } satisfies WriterProfile;
 const session = (id: string, taskType: WritingSession["taskType"], eligible = true): WritingSession => ({ id, promptId: id, prompt: "Prompt", taskType, startedAt: "2026-01-01", completedAt: "2026-01-01", startingDocument: "", finalDocument: `${"I explain this point with a careful example and because the evidence matters. ".repeat(8)}`, events: [], metrics: {} as WritingSession["metrics"], styleEligible: eligible });
@@ -54,5 +54,54 @@ describe("style fingerprint", () => {
     const withRevision = [session("a", "explanation"), session("b", "argument"), { ...session("r", "revision"), finalDocument: "Supplied passage text that the writer only edited lightly." }];
     expect(rhythmSourceTexts(withRevision)).toHaveLength(2);
     expect(rhythmSourceTexts([withRevision[2]!])).toHaveLength(1);
+  });
+
+  const wordsIn = (text: string) => text.split(/\s+/).filter(Boolean).length;
+  const long = (opening: string, sentences = 30) => Array.from({ length: sentences }, (_, index) => `${opening} number ${index + 1} sets out one plain point, and it does so in about twenty words every single time.`).join(" ");
+  const sample = (id: string, register: "formal" | "informal", text: string) => ({ id, register, text, createdAt: "2026-02-01" });
+
+  it("takes several whole-sentence excerpts from every session, spread across the text", () => {
+    const excerpts = excerptsFrom(long("Sentence"), 3);
+    expect(excerpts).toHaveLength(3);
+    expect(excerpts[0]).toContain("number 1 sets");
+    expect(excerpts[2]).toContain("number 30 sets");
+    for (const excerpt of excerpts) { expect(wordsIn(excerpt)).toBeLessThanOrEqual(110); expect(excerpt).toMatch(/\.$/); }
+    const fingerprint = buildStyleFingerprint([{ ...session("a", "explanation"), finalDocument: long("Explanation") }, { ...session("b", "argument"), finalDocument: long("Argument") }], profile);
+    expect(fingerprint.representativeExcerpts.filter((excerpt) => excerpt.sessionId === "a")).toHaveLength(3);
+    expect(fingerprint.representativeExcerpts.filter((excerpt) => excerpt.sessionId === "b")).toHaveLength(3);
+    // Confidence counts sources, not excerpts.
+    expect(fingerprint.confidence.exemplars).toBe(40);
+  });
+
+  it("puts up to about 600 words of the writer in front of the model, register first and variety second", () => {
+    const fingerprint = buildStyleFingerprint([{ ...session("personal", "personal"), finalDocument: long("Story") }, { ...session("explain", "explanation"), finalDocument: long("Explanation") }, { ...session("argue", "argument"), finalDocument: long("Argument") }], profile, undefined, [sample("report", "formal", long("Report", 40)), sample("note", "informal", long("Note"))]);
+    const formal = selectExemplars("The policy should therefore improve delivery.", fingerprint);
+    const total = formal.reduce((sum, excerpt) => sum + wordsIn(excerpt.text), 0);
+    expect(total).toBeGreaterThan(450);
+    expect(total).toBeLessThanOrEqual(EXEMPLAR_WORD_BUDGET);
+    // A formal draft sees the formal pasted sample first, then formal calibration writing, and no informal text.
+    expect(formal[0]).toMatchObject({ sessionId: "report", taskType: "sample", register: "formal" });
+    expect(formal.map((excerpt) => excerpt.sessionId).slice(0, 3)).toEqual(["report", "argue", "explain"]);
+    expect(formal.some((excerpt) => excerpt.sessionId === "personal" || excerpt.sessionId === "note")).toBe(false);
+    // One excerpt from each source before a second from any.
+    expect(new Set(formal.slice(0, 3).map((excerpt) => excerpt.sessionId)).size).toBe(3);
+    const informal = selectExemplars("Yesterday I felt tired and my day went slowly.", fingerprint);
+    expect(informal.slice(0, 2).map((excerpt) => excerpt.sessionId).sort()).toEqual(["note", "personal"]);
+  });
+
+  it("treats pasted samples as language evidence only", () => {
+    const sessions = [session("a", "explanation"), session("b", "argument")];
+    const passive = "The report was written in March. The figures were checked twice. The plan was approved by the board. The budget was agreed in April. The site was chosen early. The work was finished on time.";
+    const without = buildStyleFingerprint(sessions, profile);
+    const withSample = buildStyleFingerprint(sessions, profile, undefined, [sample("s1", "formal", `${passive} ${passive}`)]);
+    expect(withSample.sourceSampleIds).toEqual(["s1"]);
+    expect(withSample.sourceSessionIds).toEqual(["a", "b"]);
+    expect(withSample.sourceWordCount).toBeGreaterThan(without.sourceWordCount);
+    expect(withSample.statistics.rhythm!.sentenceCount).toBeGreaterThan(without.statistics.rhythm!.sentenceCount);
+    expect(without.statistics.voice).toMatchObject({ passiveSentences: 0, passiveShare: 0 });
+    expect(withSample.statistics.voice!.passiveShare).toBeGreaterThan(.3);
+    // What comes from recorded sessions through the Writer Profile is untouched.
+    expect(withSample.statistics.meanSentenceWords).toBe(without.statistics.meanSentenceWords);
+    expect(withSample.statistics.meanParagraphWords).toBe(without.statistics.meanParagraphWords);
   });
 });
