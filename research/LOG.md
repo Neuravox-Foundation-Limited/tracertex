@@ -85,3 +85,12 @@ Entries up to and including the first real-document run were reconstructed on 1 
   - Global validation: 0 protected-fact failures and 0 hard failures in every run. No section was reverted.
   - Tests: 100 passing (73 before). Each new regression test fails on 8b92366.
 - Outcome: passed. The pipeline completes on the real document in both forms, with header and references verbatim. The 66 word section of labelled list items stayed below the movement floor in all three runs. Meaning slips were not counted for these runs. A reading of one output found a few connective changes that the deterministic gates do not catch, in line with the October estimate.
+
+## 2026-12-01 · Push of the real-document fix, deploy pending
+
+- Commits: 08c32df (research record), f9ee809 (engine fix), d6b6852 (profile from server, section notice). Pushed to `main`.
+- Worker version: production is still d87141ee-32dd-4e66-bbd3-b8a400d35744, deployed 2 October 2026 from 8b92366.
+- Change: none to the engine.
+- Hypothesis: a push to `main` still triggers Workers Builds after the repository moved to the Neuravox organisation.
+- Metrics: 0 check runs on d6b6852 eight minutes after the push. The previous commit received a "Workers Builds: tracertext" check within one minute of its push in October.
+- Outcome: failed. The Cloudflare Workers and Pages GitHub app is not installed on the new organisation, so the build connection did not follow the repository. The fix is not in production until the connection is restored and a build runs. A dry run of the Worker bundle succeeds.
