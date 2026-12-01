@@ -94,3 +94,12 @@ Entries up to and including the first real-document run were reconstructed on 1 
 - Hypothesis: a push to `main` still triggers Workers Builds after the repository moved to the Neuravox organisation.
 - Metrics: 0 check runs on d6b6852 eight minutes after the push. The previous commit received a "Workers Builds: tracertext" check within one minute of its push in October.
 - Outcome: failed. The Cloudflare Workers and Pages GitHub app is not installed on the new organisation, so the build connection did not follow the repository. The fix is not in production until the connection is restored and a build runs. A dry run of the Worker bundle succeeds.
+
+## 2026-12-01 · Real-document fix deployed
+
+- Commit: 7abfef8 (empty commit to trigger the build, on top of f9ee809 and d6b6852).
+- Worker version: 957934f4-13d2-4b58-bb12-4f9f440b3141, created 07:59 UTC. This entry is a documentation commit and triggers one more build of the same code, which will carry a newer version id.
+- Change: the owner installed the Cloudflare Workers and Pages GitHub app on the organisation and reconnected the repository. No engine change.
+- Hypothesis: with the connection restored, a push to `main` builds and deploys.
+- Metrics: "Workers Builds: tracertext" check completed with success on 7abfef8. Signed out, the site root, `/api/health` and `/api/profile` each answer 302 to the Access login.
+- Outcome: passed. The fix is in production. The signed-in run on the real document with the owner's real profile is still to be done and will get its own entry and run file.
