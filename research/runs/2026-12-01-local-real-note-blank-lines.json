@@ -1,0 +1,132 @@
+{
+  "label": "local-real-note-blank-lines",
+  "date": "2026-12-01",
+  "commit": "working tree on 8b92366, see LOG entry 2026-12-01 real-document fix",
+  "environment": "local wrangler dev, remote Workers AI binding",
+  "document": "private benchmark briefing note, blank lines between paragraphs, not in the repo",
+  "writer": "stand-in fingerprint from four samples written for the run, about 450 words",
+  "status": "completed",
+  "model": "@cf/google/gemma-4-26b-a4b-it",
+  "profileVersion": 1,
+  "fingerprintVersion": 1,
+  "wallTimeMs": 15399,
+  "modelCalls": 15,
+  "wordCounts": {
+    "source": 1050,
+    "output": 1085
+  },
+  "belowMovementFloor": false,
+  "retried": true,
+  "movement": {
+    "sentenceRetention": 0.357,
+    "exactSentenceRetention": 0.143,
+    "lexicalChange": 0.094,
+    "clauseOrderChange": 0.136,
+    "boundaryChange": 0.357,
+    "openingChange": 0.641,
+    "paragraphRestructure": 0,
+    "structuralScore": 0.354,
+    "movementScore": 0.384,
+    "tooLightReasons": []
+  },
+  "sections": [
+    {
+      "index": 0,
+      "wordCount": 33,
+      "modelCalls": 0,
+      "hasHeading": false,
+      "outcome": "preserved"
+    },
+    {
+      "index": 1,
+      "wordCount": 179,
+      "modelCalls": 3,
+      "hasHeading": true,
+      "outcome": "transformed",
+      "scores": {
+        "meaning": 92,
+        "style": 87,
+        "fluency": 100,
+        "movement": 39,
+        "total": 84.809
+      }
+    },
+    {
+      "index": 2,
+      "wordCount": 189,
+      "modelCalls": 2,
+      "hasHeading": true,
+      "outcome": "transformed",
+      "scores": {
+        "meaning": 100,
+        "style": 79,
+        "fluency": 100,
+        "movement": 36,
+        "total": 82.58
+      }
+    },
+    {
+      "index": 3,
+      "wordCount": 145,
+      "modelCalls": 2,
+      "hasHeading": true,
+      "outcome": "transformed",
+      "scores": {
+        "meaning": 84,
+        "style": 68,
+        "fluency": 100,
+        "movement": 50,
+        "total": 80.533
+      }
+    },
+    {
+      "index": 4,
+      "wordCount": 125,
+      "modelCalls": 3,
+      "hasHeading": true,
+      "outcome": "below_movement_floor",
+      "scores": {
+        "meaning": 100,
+        "style": 77,
+        "fluency": 100,
+        "movement": 27,
+        "total": 78.403
+      }
+    },
+    {
+      "index": 5,
+      "wordCount": 66,
+      "modelCalls": 3,
+      "hasHeading": true,
+      "outcome": "below_movement_floor",
+      "scores": {
+        "meaning": 100,
+        "style": 76,
+        "fluency": 100,
+        "movement": 32,
+        "total": 79.977
+      }
+    },
+    {
+      "index": 6,
+      "wordCount": 71,
+      "modelCalls": 2,
+      "hasHeading": true,
+      "outcome": "transformed",
+      "scores": {
+        "meaning": 100,
+        "style": 82,
+        "fluency": 100,
+        "movement": 46,
+        "total": 87.725
+      }
+    },
+    {
+      "index": 7,
+      "wordCount": 216,
+      "modelCalls": 0,
+      "hasHeading": true,
+      "outcome": "preserved"
+    }
+  ]
+}

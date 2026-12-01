@@ -1,12 +1,14 @@
 import type { AppUser, CalibrationTaskType } from "../src/editor/eventTypes";
 import { progressForCompletedTasks } from "../src/auth/onboarding";
 import { D1UserRepository, ensureApplicationUser, getVerifiedIdentity } from "./auth";
+import { loadActiveProfile } from "./profileApi";
 import { STYLE_MODEL, transformWithProfile } from "./styleTransformer";
 import { buildStyleFingerprint, rhythmSourceTexts, selectRepresentativeExcerpts } from "../src/profile/styleFingerprint";
 import { buildRhythmProfile } from "../src/profile/rhythm";
 import type { StyleFingerprint, WriterProfile, WritingSession } from "../src/editor/eventTypes";
 
 const REQUIRED_TASKS: CalibrationTaskType[] = ["personal", "explanation", "argument", "revision"];
+const words = (text: string) => text.trim().split(/\s+/).filter(Boolean).length;
 const json = (value: unknown, status = 200) => Response.json(value, { status, headers: { "cache-control": "no-store" } });
 
 async function synthesizeStyleSummary(ai: Ai, fingerprint: StyleFingerprint): Promise<StyleFingerprint["rhetoricalPatterns"] | undefined> {
@@ -122,27 +124,27 @@ async function transformDraft(request: Request, env: Env, user: AppUser): Promis
   const draft = typeof body.draft === "string" ? body.draft.trim() : "";
   if (!draft) return json({ error: "A completed draft is required." }, 400);
   if (draft.length > 60_000) return json({ error: "Drafts must be 60,000 characters or fewer." }, 413);
-  const row = await env.DB.prepare(`SELECT p.profile_json FROM writer_profiles p
-    JOIN users u ON u.active_profile_id = p.id
-    WHERE u.id = ? AND p.user_id = u.id`).bind(user.id).first<{ profile_json: string }>();
-  if (!row) return json({ error: "Complete calibration to create an active Writer Profile." }, 409);
-  const profile = JSON.parse(row.profile_json) as WriterProfile;
+  const profile = await loadActiveProfile(env.DB, user.id);
+  if (!profile) return json({ error: "Complete calibration to create an active Writer Profile." }, 409);
   const fingerprintRow = await env.DB.prepare("SELECT fingerprint_json FROM style_fingerprints WHERE user_id = ? ORDER BY version DESC LIMIT 1").bind(user.id).first<{ fingerprint_json: string }>();
   const stored = fingerprintRow ? JSON.parse(fingerprintRow.fingerprint_json) as StyleFingerprint : undefined;
   const fingerprint = stored ? await withCurrentEvidence(env, user, stored) : undefined;
-  let result;
+  let result; const startedAt = Date.now();
   try { result = await transformWithProfile(env.AI, draft, profile, fingerprint); }
   catch (error) {
     const code = error instanceof Error && /^[A-Z_]+$/.test(error.message) ? error.message : "GENERATION_FAILED";
     console.error(JSON.stringify({ message: "transformation failed", code, userId: user.id }));
-    const explanation = code === "TRANSFORMATION_TOO_LIGHT"
-      ? "TracerText could not move this draft far enough toward your writing style while keeping its meaning intact, so it did not return a near-copy. Your original draft is unchanged. Please try again."
-      : "We couldn’t complete this transformation. Your original draft is unchanged. Please try again.";
-    return json({ error: explanation, code }, 422);
+    return json({ error: "We couldn’t complete this transformation. Your original draft is unchanged. Please try again.", code }, 422);
   }
   // Metadata only: scores, counts and reasons. Never draft, exemplar or output text.
-  console.log(JSON.stringify({ message: "transformation diagnostics", userId: user.id, ...result.diagnostics }));
-  return json({ transformed: result.transformed, provider: "Cloudflare Workers AI", model: STYLE_MODEL, profileVersion: profile.version, profileConfidence: profile.confidence.overall, candidateScores: result.scores.map((score) => ({ meaning: score.meaning, style: score.style, fluency: score.fluency, movement: score.movement, total: score.total, valid: score.valid, warnings: score.warnings })), movement: result.diagnostics.movement, retried: result.retried });
+  const wallTimeMs = Date.now() - startedAt;
+  console.log(JSON.stringify({ message: "transformation diagnostics", userId: user.id, wallTimeMs, ...result.diagnostics }));
+  return json({ transformed: result.transformed, provider: "Cloudflare Workers AI", model: STYLE_MODEL, profileVersion: profile.version, profileConfidence: profile.confidence.overall, candidateScores: result.scores.map((score) => ({ meaning: score.meaning, style: score.style, fluency: score.fluency, movement: score.movement, total: score.total, valid: score.valid, warnings: score.warnings })), movement: result.diagnostics.movement, retried: result.retried, sections: result.sections, belowMovementFloor: result.belowMovementFloor, modelCalls: result.diagnostics.modelCalls, wallTimeMs, fingerprintVersion: fingerprint?.version, wordCounts: { source: words(draft), output: words(result.transformed) } });
+}
+
+async function activeProfile(env: Env, user: AppUser): Promise<Response> {
+  const profile = await loadActiveProfile(env.DB, user.id);
+  return profile ? json({ profile }) : json({ error: "No active Writer Profile." }, 404);
 }
 
 async function startOnboarding(env: Env, user: AppUser): Promise<AppUser> {
@@ -173,6 +175,7 @@ export default {
           return completed ? json(completed) : json({ error: "Complete all four calibration tasks first." }, 409);
         }
         if (url.pathname === "/api/sessions" && request.method === "POST") return await saveSession(request, env, user);
+        if (url.pathname === "/api/profile" && request.method === "GET") return await activeProfile(env, user);
         if (url.pathname === "/api/profiles" && request.method === "POST") return await saveProfile(request, env, user);
         if (url.pathname === "/api/transform" && request.method === "POST") return await transformDraft(request, env, user);
         return json({ error: "Not found" }, 404);

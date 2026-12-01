@@ -230,11 +230,18 @@ describe("section pipeline", () => {
     expect(run).toHaveBeenCalledTimes(2);
   });
 
-  it("fails as too light when the model only returns the source, and logs no draft text", async () => {
-    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  // Until December 2026 this case threw TRANSFORMATION_TOO_LIGHT and the writer
+  // got nothing. A near-copy is now returned and flagged. It is still never
+  // reported as a transformation, and still logs no draft text.
+  it("flags a result as too light when the model only returns the source, and logs no draft text", async () => {
+    const warnings = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const { ai } = fakeAi((passage) => passage);
-    await expect(transformWithProfile(ai, section, profile, fingerprint)).rejects.toThrow("TRANSFORMATION_TOO_LIGHT");
-    const logged = errors.mock.calls.map((call) => String(call[0])).join("\n");
+    const result = await transformWithProfile(ai, section, profile, fingerprint);
+    expect(result.belowMovementFloor).toBe(true);
+    expect(result.transformed).toBe(section);
+    expect(result.sections[0]).toMatchObject({ outcome: "below_movement_floor" });
+    expect(result.diagnostics.movement.tooLightReasons.length).toBeGreaterThan(0);
+    const logged = warnings.mock.calls.map((call) => String(call[0])).join("\n");
     expect(logged).toContain("TRANSFORMATION_TOO_LIGHT");
     expect(logged).not.toContain("demonstrator");
     expect(logged).not.toContain("US dollars");

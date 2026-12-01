@@ -134,26 +134,105 @@ export function authorshipGuardrails(input: string, output: string): Guardrails 
   return { firstPerson, stance, negation, warnings, stanceReasons };
 }
 
-const LEADING_FUNCTION_WORD = /^(?:The|A|An|This|That|These|Those|In|On|At|For|With|By|From|To|Under|Over|Across|During|Within|Through|Among|Between|Both|Its|Their|Each|Such|Although|While|When|If|As|Because|Since|However|Therefore|Moreover|First|Second|Third|Finally)\s+/;
-const CAPITALISED = "[A-Z][\\p{L}'’-]*[\\p{Ll}][\\p{L}'’-]*";
+const LEADING_FUNCTION_WORDS = new Set("The A An This That These Those In On At For With By From To Under Over Across During Within Through Among Between Both Its Their Each Such Although While When If As Because Since However Therefore Moreover First Second Third Finally It There Here They We He She Our His Her My Your No Not Some Any All Many Most Several But And Or So Yet Then Also Only Without After Before Where Whether Given Despite Until Unless Once Now".split(" "));
+const NAME_CONNECTIVES = new Set(["of", "for", "the", "de"]);
+/** A full stop after one of these, or after a single initial, does not end a sentence. */
+const ABBREVIATIONS = new Set("dr mr mrs ms prof st vs etc no fig inc ltd co eg ie cf al vol pp ed eds".split(" "));
+const ACRONYM = /^[A-Z][A-Z0-9]*(?:[-–&][A-Z0-9]+)*$/;
+const CAPITALISED = /^\p{Lu}[\p{L}\p{N}'’-]*\p{Ll}[\p{L}\p{N}'’-]*$/u;
+
+interface NameToken { text: string; start: number; end: number; name: boolean; acronym: boolean; connective: boolean; and: boolean; opensSentence: boolean; breakBefore: boolean; breakAfter: boolean }
+
+/**
+ * Words of one line, each marked as part of a possible name or not. A line is
+ * the widest unit a name can span: nothing here ever looks across a line break.
+ */
+function nameTokens(line: string): NameToken[] {
+  const tokens: NameToken[] = [];
+  let sentenceStart = true;
+  for (const chunk of line.matchAll(/\S+/g)) {
+    const raw = chunk[0]; const offset = chunk.index ?? 0;
+    const lead = raw.match(/^[("“‘'[{*_]+/)?.[0].length ?? 0;
+    const trail = raw.slice(lead).match(/[)\]}"”’'.,;:!?*_…]+$/)?.[0] ?? "";
+    let core = raw.slice(lead, raw.length - trail.length);
+    if (!/[\p{L}\p{N}]/u.test(core)) { if (/[.!?:]/.test(raw)) sentenceStart = true; continue; }
+    // A possessive belongs to the sentence, not to the name, and ends the name.
+    const possessive = /['’]s$/.test(core);
+    if (possessive) core = core.slice(0, -2);
+    // "UK-supported" and "Nigeria-based" are a name plus an ordinary word.
+    const parts = core.split("-"); let kept = parts.length;
+    while (kept > 1 && /^\p{Ll}/u.test(parts[kept - 1]!) && !parts.slice(0, kept - 1).some((part) => /^\p{Ll}/u.test(part))) kept -= 1;
+    const modifier = kept < parts.length;
+    if (modifier) core = parts.slice(0, kept).join("-");
+    const acronym = core.length > 1 && ACRONYM.test(core);
+    const name = acronym || CAPITALISED.test(core);
+    const start = offset + lead;
+    tokens.push({ text: core, start, end: start + core.length, name, acronym, connective: NAME_CONNECTIVES.has(core), and: core === "and" || core === "&", opensSentence: sentenceStart, breakBefore: lead > 0, breakAfter: trail.length > 0 || possessive || modifier });
+    // "R. A., Lindqvist" and "Dr. Bello" do not start a sentence. "window. The" does.
+    const stops = /[.!?:][)\]}"”’'*_]*$/.test(trail); const abbreviation = /^\./.test(trail) && (ABBREVIATIONS.has(core.toLowerCase().replace(/\./g, "")) || /^\p{Lu}$/u.test(core));
+    sentenceStart = stops && !abbreviation;
+  }
+  return tokens;
+}
+
+/** Maximal runs of name words on one line, joined only by "of", "for", "the" and "de". */
+function nameRuns(tokens: NameToken[]): NameToken[][] {
+  const runs: NameToken[][] = [];
+  for (let index = 0; index < tokens.length; index += 1) {
+    if (!tokens[index]!.name) continue;
+    const run = [tokens[index]!];
+    for (;;) {
+      const last = run.at(-1)!; if (last.breakAfter) break;
+      let next = index + 1;
+      while (tokens[next]?.connective && !tokens[next]!.breakBefore && !tokens[next]!.breakAfter) next += 1;
+      const candidate = tokens[next];
+      if (!candidate?.name || candidate.breakBefore) break;
+      run.push(...tokens.slice(index + 1, next + 1)); index = next;
+    }
+    runs.push(run);
+  }
+  return runs;
+}
+
+const nameCount = (run: NameToken[]) => run.filter((token) => token.name).length;
 
 /**
  * Names, institutions, programme titles and acronyms. Extraction is
- * deliberately conservative: acronyms, multi-word capitalised sequences, and
- * single capitalised words that are not merely the first word of a sentence.
+ * deliberately conservative and works one line at a time, so the terms of a
+ * document are exactly the terms of its sections:
+ * - acronyms and figures with a magnitude,
+ * - capitalised sequences, which may include acronyms ("Trusted AI") and
+ *   an "and" when either side is itself a multi-word name,
+ * - a single capitalised word only where it stands inside a sentence. A word
+ *   that merely opens a sentence, a line or a clause after a colon is not a name.
  */
 export function extractProtectedTerms(text: string): string[] {
   const terms = new Set<string>();
-  for (const match of text.matchAll(/\b[A-Z][A-Z0-9]+(?:[-–][A-Z0-9]+)*\b/g)) terms.add(match[0]);
-  // A figure's magnitude and currency prefix are part of the figure: "US$5 million" is not "$5 billion".
-  for (const match of text.matchAll(/(?:[A-Z]{2,3})?[$€£¥]?\s?\d[\d,.]*\s(?:thousand|million|billion|trillion)\b/g)) terms.add(match[0].trim());
-  for (const match of text.matchAll(new RegExp(`\\b${CAPITALISED}(?:\\s+(?:(?:of|for|the|de)\\s+)*${CAPITALISED})+`, "gu"))) {
-    const term = match[0].replace(LEADING_FUNCTION_WORD, "").trim();
-    if (term) terms.add(term);
+  for (const line of text.split(/\r?\n/)) {
+    for (const match of line.matchAll(/\b[A-Z][A-Z0-9]+(?:[-–][A-Z0-9]+)*\b/g)) terms.add(match[0]);
+    // A figure's magnitude and currency prefix are part of the figure: "US$5 million" is not "$5 billion".
+    for (const match of line.matchAll(/(?:[A-Z]{2,3})?[$€£¥]?[ \t]?\d[\d,.]*[ \t](?:thousand|million|billion|trillion)\b/g)) terms.add(match[0].trim());
+    const tokens = nameTokens(line);
+    const merged: NameToken[][] = [];
+    for (const run of nameRuns(tokens)) {
+      const previous = merged.at(-1);
+      const between = previous ? tokens.slice(tokens.indexOf(previous.at(-1)!) + 1, tokens.indexOf(run[0]!)) : [];
+      // "Clean Networks and Resilient Supply Partnership" is one name. "Ghana and Kenya" is two.
+      if (previous && between.length === 1 && between[0]!.and && !between[0]!.breakBefore && !between[0]!.breakAfter && !previous.at(-1)!.breakAfter && !run[0]!.breakBefore && Math.max(nameCount(previous), nameCount(run)) >= 2) previous.push(between[0]!, ...run);
+      else merged.push([...run]);
+    }
+    for (const run of merged) {
+      let opens = run[0]!.opensSentence;
+      // "The", "On", "Both" and the like open a sentence and are not part of the name that follows.
+      while (run.length > 1 && LEADING_FUNCTION_WORDS.has(run[0]!.text)) { run.shift(); while (run.length > 1 && !run[0]!.name) run.shift(); opens = false; }
+      if (run.length > 1) { terms.add(line.slice(run[0]!.start, run.at(-1)!.end)); continue; }
+      const word = run[0]!;
+      if (word.acronym || LEADING_FUNCTION_WORDS.has(word.text)) continue;
+      if (!opens || /\p{Ll}\p{Lu}/u.test(word.text)) terms.add(word.text);
+    }
   }
-  for (const match of text.matchAll(new RegExp(`(?<=[\\p{Ll}\\d,;:)]\\s)${CAPITALISED}`, "gu"))) terms.add(match[0]);
-  // A single word that only ever occurs inside a longer protected term adds nothing.
-  return [...terms].filter((term) => term.length > 1 && !(!/\s/.test(term) && [...terms].some((other) => other !== term && other.split(/\s+/).includes(term))));
+  // A single word that only ever occurs inside a longer protected term adds nothing. Acronyms always stand on their own.
+  return [...terms].filter((term) => term.length > 1 && !(!/\s/.test(term) && !ACRONYM.test(term) && [...terms].some((other) => other !== term && other.split(/\s+/).includes(term))));
 }
 
 /**

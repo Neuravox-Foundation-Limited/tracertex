@@ -64,3 +64,24 @@ Entries up to and including the first real-document run were reconstructed on 1 
 - Metrics: HTTP 422, code GLOBAL_VALIDATION_FAILED, 81 seconds, no text returned.
 - Outcome: failed. Six defects were identified by running the repository's own functions on the document: the profile was browser-local, protected terms spanned paragraph breaks, sentence openers were treated as names, the reference list and memo header were rewritten, sectioning depended on blank lines, and failure was all or nothing.
 - Lesson: a self-written benchmark hid failures that real pasted documents trigger.
+
+## 2026-12-01 · Real-document fix
+
+- Commit: this commit and the ones around it (parent 8b92366). Hashes and Worker version are in the deploy entry below.
+- Change:
+  - Protected terms are extracted one line at a time. A name never spans a line break. A single capitalised word counts only where it stands inside a sentence. Names keep their acronyms and an internal "and" ("X and Y Partnership"), and drop possessives.
+  - Sectioning no longer depends on blank lines. Memo header lines are one preserved block. Reference headings are recognised by what they are about ("Selected references", "Works cited", "Sources"). Preserved content gets no model call. Output keeps the writer's line-break convention.
+  - A section with no safe rewrite keeps its source. A global validation failure reverts only the responsible sections. A document below the movement floor is returned and flagged.
+  - Sections run in a pool of 6 (was batches of 3). Each model call has a 30 second timeout. Per-section model call counts are now correct under concurrency.
+  - `/api/transform` returns per-section metadata. `/api/profile` returns the signed-in user's active profile so the Write page works in any browser.
+  - Prompts, movement weights and floors, and ranking weights are unchanged, so these runs are the baseline for the style work that follows.
+- Hypothesis: the six defects, and nothing in generation, caused the production failure. With them fixed the pipeline completes on the real document in both line-break forms.
+- Metrics on the private real note, local run against Workers AI, stand-in fingerprint built from about 450 words of sample writing:
+  - Protected terms: 79 before (75 in the blank-line form), 69 after in both forms. Terms containing a line break: 6 before, 0 after. Sentence openers listed as names: 13 before in the single-break form, 0 after.
+  - Sections: 1 before in the single-break form and 16 in the blank-line form. After, 8 in both: header, six prose sections of 179, 189, 145, 125, 66 and 71 words, references.
+  - Single-break form: HTTP 200, 14.9 seconds, 15 model calls, movement 0.404, structural 0.380, sentence retention 0.333, 5 sections transformed and 1 below the movement floor. Run file: `runs/2026-12-01-local-real-note-single-breaks.json`.
+  - Blank-line form: HTTP 200, 15.4 seconds, 15 model calls, movement 0.384, structural 0.354, sentence retention 0.357, 4 sections transformed and 2 below the movement floor. Run file: `runs/2026-12-01-local-real-note-blank-lines.json`.
+  - An earlier run of the single-break form with batches of 3 took 32.4 seconds for the same 15 calls, movement 0.355.
+  - Global validation: 0 protected-fact failures and 0 hard failures in every run. No section was reverted.
+  - Tests: 100 passing (73 before). Each new regression test fails on 8b92366.
+- Outcome: passed. The pipeline completes on the real document in both forms, with header and references verbatim. The 66 word section of labelled list items stayed below the movement floor in all three runs. Meaning slips were not counted for these runs. A reading of one output found a few connective changes that the deterministic gates do not catch, in line with the October estimate.
