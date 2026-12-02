@@ -345,7 +345,7 @@ describe("section pipeline", () => {
     // The short passage has no clear register, so all the written prose together sets the rhythm.
     expect(evidence.rhythm).toEqual({ basis: "combined", sentenceCount: fingerprint.statistics.rhythm!.sentenceCount, quantiles: fingerprint.statistics.rhythm!.lengthQuantiles, shortSentenceShare: fingerprint.statistics.rhythm!.shortSentenceShare });
     expect(JSON.stringify(evidence)).not.toMatch(/[a-z]{4,} [a-z]{4,} [a-z]{4,}/);
-    expect(evidenceReport(undefined, [section])).toEqual({ available: { words: 0, excerpts: 0, sources: 0, formalWords: 0, informalWords: 0 }, sent: { words: 0, excerpts: 0, formalWords: 0, informalWords: 0 }, words: { written: { formal: 0, informal: 0 }, edited: { formal: 0, informal: 0 }, spoken: 0 }, thinkingObservations: 0, rhythm: { basis: "source_draft" } });
+    expect(evidenceReport(undefined, [section])).toEqual({ available: { words: 0, excerpts: 0, sources: 0, formalWords: 0, informalWords: 0 }, sent: { words: 0, excerpts: 0, formalWords: 0, informalWords: 0 }, words: { written: { formal: 0, informal: 0 }, edited: { formal: 0, informal: 0 }, spoken: 0 }, thinkingObservations: 0, thinkingProfile: "none", rhythm: { basis: "source_draft" } });
   });
 
   // Until December 2026 a rewrite that stayed at the source threw

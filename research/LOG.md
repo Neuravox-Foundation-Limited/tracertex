@@ -231,3 +231,22 @@ Entries up to and including the first real-document run were reconstructed on 1 
   - A placeholder row was inserted with the statement the application uses for a spoken sample (kind `spoken`, register `informal`), read back, and deleted in the same command. The table is back to 1 row with the same totals, and no test row remains.
   - A row with a kind outside the three allowed values was refused by the CHECK constraint.
 - Outcome: applied. Storage accepts spoken samples. The check was made at the database, because the HTTP route sits behind Access and was not exercised from here. The first signed-in save of a spoken transcript will also build the first thinking profile, which is the part still to be seen in production.
+
+## 2026-12-02 · Incident: every transform failed for about 21 hours with the wrong error code
+
+- Commit: this commit (parent d1f02e6). Worker version in the deploy line below.
+- What happened: from about 09:40 UTC on 1 December, production `/api/transform` answered HTTP 422 with code `MODEL_RESPONSE_EMPTY` in about half a second, for drafts of any length. It was still failing at 06:15 UTC on 2 December.
+- Cause: the account's free Workers AI allowance of 10,000 neurons a day was used up. Workers AI answered every call with error 4006, "you have used up your daily free allocation of 10,000 neurons". Account analytics for 1 December show 13,437 neurons across 522 calls, all between 07:00 and 10:00 UTC: 1,596 in the 07:00 hour, 7,678 in the 08:00 hour and 4,163 in the 09:00 hour. Most of it was local benchmarking for this study, which bills the same account as production: about twenty runs of the real note, a three-model comparison (2,249 neurons on one candidate and 1,999 on the other) and judge tests. Production runs by the owner account for roughly 1,500.
+- Why the code was wrong: the engine caught the thrown error, logged only "Model call failed", and when no section produced anything it threw `MODEL_RESPONSE_EMPTY`, a code meant for a call that succeeds and returns no text. The error pointed at the model's reply and away from the account.
+- Why it coincided with the first spoken sample: the sample was saved at 09:36 UTC, as the allowance ran out. The call that builds the thinking profile failed for the same reason. The stored fingerprint (version 4) holds 3,448 cleaned spoken words and no thinking profile. Its absence did not cause the failures, and prompt building works with and without one (largest voice prompt 13,622 characters without a profile and 17,325 with one at its maximum size).
+- Not the cause: the model. `@cf/google/gemma-4-26b-a4b-it` is still listed with no deprecation notice, and the live error is the quota error, not the withdrawn-model error.
+- Open point: the documentation says limits reset daily at 00:00 UTC. At 06:17 UTC on 2 December a ten word call was still refused with 4006, although analytics show 0 neurons used on 2 December. Either the reset lags or the limit is enforced over a rolling window. Recorded as observed.
+- Evidence not obtained: the stored production logs. The wrangler login token is refused by the observability API. The failure was reproduced locally against the same account and with a model stand-in that throws the same error.
+- Change:
+  - A thrown Workers AI error is classified and logged with the provider's status and message, and no user text. New codes: `AI_QUOTA_EXHAUSTED` (HTTP 429), `AI_MODEL_UNAVAILABLE` and `AI_REQUEST_FAILED` (HTTP 503), each with a plain message. `MODEL_RESPONSE_EMPTY` now means only a successful call with no text.
+  - After a quota or missing-model error no further calls are made in that run.
+  - A run that loses the model part way returns what it has and reports `aiFailures` in its metadata.
+  - A failed thinking profile or style summary is logged the same way and never blocks a transform. The metadata says `thinkingProfile: missing`, and one background attempt an hour rebuilds it once the model answers.
+- Hypothesis: none about style. The failure is now reported as what it is.
+- Metrics: 236 tests passing (226 before). Neurons used by this task: 0. Two ten word calls were made and both were refused before any inference ran.
+- Outcome: fixed for reporting and resilience. The allowance itself is a limit of the free plan. Local benchmark runs now have to be budgeted against the same 10,000 neurons that serve production: about 450 per run of the real note on the current model.

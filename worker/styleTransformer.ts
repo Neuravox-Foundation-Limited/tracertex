@@ -3,6 +3,7 @@ import { registerOfTask, selectExemplars } from "../src/profile/styleFingerprint
 import { compareProtectedFacts } from "../src/validation/compareProtectedFacts";
 import { compareSemanticSignals } from "../src/validation/compareSemanticSignals";
 import { buildRhythmProfile, OPENING_TYPES, rhythmSentences, rhythmWords } from "../src/profile/rhythm";
+import { type AiFailureCode, classifyAiError, dominantFailure, logAiFailure } from "./aiErrors";
 import { compareVoice, type DivisionMeasure, measureDivision } from "./styleForm";
 import { assessSafety, authorshipGuardrails, fluencyPenalty, missingProtectedTerms, type SafetyOptions } from "./styleGuards";
 import { buildFaithfulnessPrompt, buildStyleJudgePrompt, FAITHFULNESS_SYSTEM, type FaithfulnessKind, parseFaithfulness, parseStyleJudge, STYLE_JUDGE_SYSTEM, styleJudgeExemplars } from "./styleJudges";
@@ -66,6 +67,8 @@ export interface EvidenceReport {
   /** Filtered words of evidence by kind. Spoken evidence is counted here and never sent as an exemplar. */
   words: { written: { formal: number; informal: number }; edited: { formal: number; informal: number }; spoken: number };
   thinkingObservations: number;
+  /** "missing" means there is spoken evidence and no profile was built from it yet, so the run went ahead without one. */
+  thinkingProfile: "present" | "missing" | "none";
   /** Where sentence architecture came from for this draft, with the quantiles used when it came from the writer. */
   rhythm: { basis: ArchitectureBasis; register?: EvidenceRegister; sentenceCount?: number; quantiles?: RhythmProfile["lengthQuantiles"]; shortSentenceShare?: number };
 }
@@ -87,6 +90,7 @@ export function evidenceReport(fingerprint: StyleFingerprint | undefined, passag
     sent: { words: mean("words"), excerpts: mean("excerpts"), formalWords: mean("formalWords"), informalWords: mean("informalWords") },
     words: { written: { formal: kinds.writtenFormal, informal: kinds.writtenInformal }, edited: { formal: kinds.editedFormal, informal: kinds.editedInformal }, spoken: kinds.spoken },
     thinkingObservations: fingerprint?.thinkingProfile?.observations.length ?? 0,
+    thinkingProfile: fingerprint?.thinkingProfile?.observations.length ? "present" : kinds.spoken > 0 ? "missing" : "none",
     rhythm: { basis: architecture.basis, ...(architecture.register ? { register: architecture.register } : {}), ...(architecture.rhythm ? { sentenceCount: architecture.rhythm.sentenceCount, quantiles: architecture.rhythm.lengthQuantiles, shortSentenceShare: architecture.rhythm.shortSentenceShare } : {}) },
   };
 }
@@ -106,6 +110,8 @@ export interface TransformationDiagnostics {
   modelCalls: number;
   /** Neurons billed for the run, where the model reports usage. 0 when it does not. */
   neurons: number;
+  /** Model calls that failed during the run, by cause. Empty when none did. */
+  aiFailures: Partial<Record<AiFailureCode, number>>;
   /** Every prose section came back as its source. The document is still returned. */
   closeToSource: boolean;
   /** Sections put back to their source because the reassembled document failed validation with them in it. */
@@ -255,7 +261,7 @@ export function auditFindings(source: string, draft: string, fingerprint?: Style
   return findings;
 }
 
-interface ModelBudget { remaining: number; used: number; /** Neurons billed, where the model reports them. */ neurons: number }
+interface ModelBudget { remaining: number; used: number; /** Neurons billed, where the model reports them. */ neurons: number; /** Calls that failed, by cause. */ failures: Partial<Record<AiFailureCode, number>> }
 
 /** One stalled call must not hold the whole document: the section falls back and the others return. */
 export const MODEL_CALL_TIMEOUT_MS = 30_000;
@@ -286,7 +292,11 @@ async function callModel(ai: Ai, settings: Required<TransformOptions>, call: Mod
     const text = responseText(result);
     return text.length > 0 ? text : undefined;
   } catch (error) {
-    console.error(JSON.stringify({ message: "Model call failed", purpose: call.purpose, code: error instanceof Error && /^[A-Z_]+$/.test(error.message) ? error.message : "MODEL_CALL_FAILED" }));
+    const failure = classifyAiError(error);
+    budget.failures[failure.code] = (budget.failures[failure.code] ?? 0) + 1;
+    logAiFailure(call.purpose, failure);
+    // No allowance or no model: every further call would fail the same way, so none is made.
+    if (failure.code === "AI_QUOTA_EXHAUSTED" || failure.code === "AI_MODEL_UNAVAILABLE") budget.remaining = 0;
     return undefined;
   }
 }
@@ -501,13 +511,15 @@ export async function transformWithProfile(ai: Ai, draft: string, profile: Write
   const paragraphBreak = paragraphBreakOf(source);
   // Register is a property of the whole document, not of whichever section is being rewritten.
   const register = detectSourceRegister(source);
-  const budget: ModelBudget = { remaining: MAX_MODEL_CALLS, used: 0, neurons: 0 };
+  const budget: ModelBudget = { remaining: MAX_MODEL_CALLS, used: 0, neurons: 0, failures: {} };
   // A small pool: a slow section holds up only itself.
   const results = new Array<SectionResult>(sections.length); let next = 0;
   await Promise.all(Array.from({ length: Math.min(SECTION_CONCURRENCY, sections.length) }, async () => {
     while (next < sections.length) { const index = next; next += 1; results[index] = await transformSection(ai, sections[index]!, index, profile, fingerprint, budget, register, settings); }
   }));
-  if (!results.some((result) => result.generated)) throw new Error("MODEL_RESPONSE_EMPTY");
+  // Nothing came back from any call. The error says why: no allowance, no
+  // model, a failed request, or a call that succeeded and returned no text.
+  if (!results.some((result) => result.generated)) throw new Error(dominantFailure(budget.failures));
   const oneVoice = await alignVoices(results);
   // A section marked close to source may still carry a rewrite, so the text decides, not the label.
   const rewritten = (result: SectionResult) => result.diagnostics.outcome !== "preserved" && result.outputBody !== result.sourceBody;
@@ -550,7 +562,7 @@ export async function transformWithProfile(ai: Ai, draft: string, profile: Write
   const writerPassiveShare = voiceFor(fingerprint)?.passiveShare; const voice = compareVoice(proseSource, proseOutput, writerPassiveShare);
   const passive: PassiveReport = { source: voice.sourceShare, output: voice.outputShare, ...(writerPassiveShare === undefined ? {} : { writer: writerPassiveShare }) };
   const closeToSource = prose.length > 0 && prose.every((result) => result.diagnostics.outcome !== "transformed");
-  const diagnostics: TransformationDiagnostics = { sections: results.map((result) => result.diagnostics), modelCalls: budget.used, neurons: round(budget.neurons), closeToSource, revertedSections: reverted.size, movement, passive, evidence: evidenceReport(fingerprint, prose.map((result) => result.sourceBody), register), oneVoice, globalValidation: { protectedFactFailures: global.protectedFactFailures, semanticWarnings: globalSemantic.length, hardFailures: global.hardFailures }, selectionReason: "Each section pools its construction and voice candidates and their sentence-repaired versions. The best candidate that passes the safety, form and fluency gates is checked for faithfulness by a model, with flagged sentences reverted, and then compared blind with the source for likeness to the writer. A section the writer would not change is returned as its source. Movement is reported and does not rank candidates." };
+  const diagnostics: TransformationDiagnostics = { sections: results.map((result) => result.diagnostics), modelCalls: budget.used, neurons: round(budget.neurons), aiFailures: budget.failures, closeToSource, revertedSections: reverted.size, movement, passive, evidence: evidenceReport(fingerprint, prose.map((result) => result.sourceBody), register), oneVoice, globalValidation: { protectedFactFailures: global.protectedFactFailures, semanticWarnings: globalSemantic.length, hardFailures: global.hardFailures }, selectionReason: "Each section pools its construction and voice candidates and their sentence-repaired versions. The best candidate that passes the safety, form and fluency gates is checked for faithfulness by a model, with flagged sentences reverted, and then compared blind with the source for likeness to the writer. A section the writer would not change is returned as its source. Movement is reported and does not rank candidates." };
   const sectionSummaries: SectionSummary[] = results.map(({ diagnostics: section, score }) => ({ index: section.sectionIndex, hasHeading: section.hasHeading, wordCount: section.wordCount, outputWordCount: section.outputWordCount, outcome: section.outcome, ...(section.keptReason ? { keptReason: section.keptReason } : {}), ...(section.closeReason ? { closeReason: section.closeReason } : {}), modelCalls: section.modelCalls, ...(score ? { scores: { meaning: score.meaning, style: score.style, fluency: score.fluency, movement: score.movement, total: score.total } } : {}), ...(section.passive ? { passive: section.passive } : {}), ...(section.faithfulness ? { faithfulness: section.faithfulness } : {}), ...(section.styleJudge ? { styleJudge: section.styleJudge } : {}), ...(section.voiceAlignment ? { voiceAlignment: section.voiceAlignment } : {}), ...(section.attempts.length ? { refusedGates: [...new Set(section.attempts.flatMap((attempt) => attempt.candidates.flatMap((candidate) => candidate.diagnostics.gates)))].sort() } : {}) }));
   return { transformed, scores: results.flatMap((result) => result.score ? [result.score] : []), sections: sectionSummaries, closeToSource, diagnostics };
 }

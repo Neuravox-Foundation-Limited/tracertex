@@ -1,6 +1,7 @@
 import type { AppUser, CalibrationTaskType } from "../src/editor/eventTypes";
 import { progressForCompletedTasks } from "../src/auth/onboarding";
 import { D1UserRepository, ensureApplicationUser, getVerifiedIdentity } from "./auth";
+import { AI_FAILURE_MESSAGES, type AiFailureCode } from "./aiErrors";
 import { loadActiveProfile } from "./profileApi";
 import { addSample, deleteSample, listSamples, rebuildFingerprint, sessionIdsWithText, withCurrentEvidence } from "./styleEvidence";
 import { STYLE_MODEL, transformWithProfile } from "./styleTransformer";
@@ -69,7 +70,11 @@ async function saveProfile(request: Request, env: Env, user: AppUser): Promise<R
   return json({ ok: true, version }, 201);
 }
 
-async function transformDraft(request: Request, env: Env, user: AppUser): Promise<Response> {
+/** A missing thinking profile is rebuilt in the background at most this often per user, so a model that keeps failing is not called on every request. */
+const THINKING_RETRY_MS = 60 * 60 * 1000;
+const lastThinkingRetry = new Map<string, number>();
+
+async function transformDraft(request: Request, env: Env, user: AppUser, ctx: ExecutionContext): Promise<Response> {
   const body = await parseBody(request);
   const draft = typeof body.draft === "string" ? body.draft.trim() : "";
   if (!draft) return json({ error: "A completed draft is required." }, 400);
@@ -83,13 +88,21 @@ async function transformDraft(request: Request, env: Env, user: AppUser): Promis
   try { result = await transformWithProfile(env.AI, draft, profile, fingerprint); }
   catch (error) {
     const code = error instanceof Error && /^[A-Z_]+$/.test(error.message) ? error.message : "GENERATION_FAILED";
-    console.error(JSON.stringify({ message: "transformation failed", code, userId: user.id }));
-    return json({ error: "We couldn’t complete this transformation. Your original draft is unchanged. Please try again.", code }, 422);
+    console.error(JSON.stringify({ message: "transformation failed", code, userId: user.id, wallTimeMs: Date.now() - startedAt }));
+    // A failure of the AI service is reported as what it is, with its own status. Anything else is a failed transformation.
+    const aiMessage = code in AI_FAILURE_MESSAGES ? AI_FAILURE_MESSAGES[code as AiFailureCode] : undefined;
+    return aiMessage ? json({ error: aiMessage, code }, code === "AI_QUOTA_EXHAUSTED" ? 429 : 503) : json({ error: "We couldn’t complete this transformation. Your original draft is unchanged. Please try again.", code }, 422);
   }
   // Metadata only: scores, counts and reasons. Never draft, exemplar or output text.
   const wallTimeMs = Date.now() - startedAt;
+  // Spoken evidence with no thinking profile means the call that builds it failed earlier. The transform has gone ahead
+  // without it. One background attempt an hour puts it right once the model answers again.
+  if (result.diagnostics.evidence.thinkingProfile === "missing" && Date.now() - (lastThinkingRetry.get(user.id) ?? 0) > THINKING_RETRY_MS) {
+    lastThinkingRetry.set(user.id, Date.now());
+    ctx.waitUntil(rebuildFingerprint(env.DB, env.AI, user).catch(() => undefined));
+  }
   console.log(JSON.stringify({ message: "transformation diagnostics", userId: user.id, wallTimeMs, ...result.diagnostics }));
-  return json({ transformed: result.transformed, provider: "Cloudflare Workers AI", model: STYLE_MODEL, profileVersion: profile.version, profileConfidence: profile.confidence.overall, candidateScores: result.scores.map((score) => ({ meaning: score.meaning, style: score.style, fluency: score.fluency, movement: score.movement, total: score.total, valid: score.valid, warnings: score.warnings })), movement: result.diagnostics.movement, passive: result.diagnostics.passive, evidence: result.diagnostics.evidence, oneVoice: result.diagnostics.oneVoice, sections: result.sections, closeToSource: result.closeToSource, modelCalls: result.diagnostics.modelCalls, neurons: result.diagnostics.neurons, wallTimeMs, fingerprintVersion: fingerprint?.version, wordCounts: { source: words(draft), output: words(result.transformed) } });
+  return json({ transformed: result.transformed, provider: "Cloudflare Workers AI", model: STYLE_MODEL, profileVersion: profile.version, profileConfidence: profile.confidence.overall, candidateScores: result.scores.map((score) => ({ meaning: score.meaning, style: score.style, fluency: score.fluency, movement: score.movement, total: score.total, valid: score.valid, warnings: score.warnings })), movement: result.diagnostics.movement, passive: result.diagnostics.passive, evidence: result.diagnostics.evidence, oneVoice: result.diagnostics.oneVoice, sections: result.sections, closeToSource: result.closeToSource, modelCalls: result.diagnostics.modelCalls, neurons: result.diagnostics.neurons, aiFailures: result.diagnostics.aiFailures, wallTimeMs, fingerprintVersion: fingerprint?.version, wordCounts: { source: words(draft), output: words(result.transformed) } });
 }
 
 async function activeProfile(env: Env, user: AppUser): Promise<Response> {
@@ -148,7 +161,7 @@ export default {
         if (url.pathname === "/api/writing-samples" && request.method === "POST") return await createWritingSample(request, env, user);
         const sampleId = url.pathname.match(/^\/api\/writing-samples\/([\w-]{1,64})$/)?.[1];
         if (sampleId && request.method === "DELETE") return await removeWritingSample(sampleId, env, user);
-        if (url.pathname === "/api/transform" && request.method === "POST") return await transformDraft(request, env, user);
+        if (url.pathname === "/api/transform" && request.method === "POST") return await transformDraft(request, env, user, ctx);
         return json({ error: "Not found" }, 404);
       }
       return env.ASSETS.fetch(request);

@@ -8,7 +8,7 @@ import { sectionNotice, type SectionReport } from "./sectionNotice";
 import { compareProtectedFacts } from "../validation/compareProtectedFacts";
 import { compareSemanticSignals } from "../validation/compareSemanticSignals";
 
-interface TransformResponse { transformed?: string; error?: string; sections?: SectionReport[] }
+interface TransformResponse { transformed?: string; error?: string; sections?: SectionReport[]; aiFailures?: Record<string, number> }
 const wordCount = (value: string) => value.trim() ? value.trim().split(/\s+/).length : 0;
 
 export function WritePage() {
@@ -32,7 +32,7 @@ export function WritePage() {
       const result = await response.json() as TransformResponse;
       if (!response.ok || !result.transformed) throw new Error(result.error || "TracerText could not transform this draft.");
       setOutput(result.transformed);
-      setNotice(sectionNotice(result.sections));
+      setNotice(sectionNotice(result.sections, result.aiFailures));
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "TracerText could not transform this draft.");
     } finally { setLoading(false) }

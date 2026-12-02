@@ -1,5 +1,6 @@
 import type { AppUser, CalibrationTaskType, EvidenceKind, EvidenceRegister, StyleFingerprint, WriterProfile, WritingSample, WritingSession } from "../src/editor/eventTypes";
 import { buildStyleFingerprint, needsEvidenceRefresh, refreshEvidence, selectExemplars } from "../src/profile/styleFingerprint";
+import { classifyAiError, logAiFailure } from "./aiErrors";
 import { loadActiveProfile } from "./profileApi";
 import { currentThinkingProfile } from "./thinkingProfile";
 
@@ -126,7 +127,11 @@ export async function synthesizeStyleSummary(ai: Ai, fingerprint: StyleFingerpri
     const parsed = JSON.parse(raw.replace(/^```json\s*/i, "").replace(/\s*```$/, "")) as Partial<StyleFingerprint["rhetoricalPatterns"]>;
     const list = (value: unknown) => Array.isArray(value) ? value.filter((item): item is string => typeof item === "string").slice(0, 5) : [];
     return { sentenceConstruction: list(parsed.sentenceConstruction), paragraphMovement: list(parsed.paragraphMovement), qualificationPatterns: list(parsed.qualificationPatterns), argumentPatterns: list(parsed.argumentPatterns), transitionPatterns: list(parsed.transitionPatterns), lexicalPreferences: list(parsed.lexicalPreferences), avoidedPatterns: list(parsed.avoidedPatterns) };
-  } catch { return undefined; }
+  } catch (error) {
+    // A summary that cannot be built is left out. It never blocks a save or a transform.
+    logAiFailure("style_summary", classifyAiError(error));
+    return undefined;
+  }
 }
 
 /** Labels that need no model. They stand in until a synthesized summary exists. */

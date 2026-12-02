@@ -21,4 +21,11 @@ describe("section notice", () => {
     expect(sectionNotice([section(0, "kept_as_source")])).toBe("1 of 1 section was left unchanged because a safe rewrite was not found.");
     expect(sectionNotice([{ ...section(0, "transformed"), faithfulness: { status: "unchecked" } }, { ...section(1, "transformed"), faithfulness: { status: "checked" } }])).toBe("1 rewritten section could not be given the full meaning check. Please read it closely.");
   });
+
+  it("says so when the AI service, not the rewrite, is why sections were left", () => {
+    const report = [section(0, "transformed"), section(1, "kept_as_source")];
+    expect(sectionNotice(report, { AI_QUOTA_EXHAUSTED: 1 })).toBe("1 of 2 sections was left unchanged because a safe rewrite was not found. The AI allowance ran out before every section was done. Please try the rest again later.");
+    expect(sectionNotice([section(0, "transformed")], { AI_REQUEST_FAILED: 2 })).toBe("The AI service failed on part of this draft. Please try again in a few minutes.");
+    expect(sectionNotice([section(0, "transformed")], {})).toBe("");
+  });
 });

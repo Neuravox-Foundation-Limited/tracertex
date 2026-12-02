@@ -1,3 +1,4 @@
+import { classifyAiError, logAiFailure } from "./aiErrors";
 import type { ThinkingAspect, ThinkingObservation, ThinkingProfile, WritingSample } from "../src/editor/eventTypes";
 import { transcriptWords } from "../src/profile/transcript";
 import { extractJson } from "./styleJudges";
@@ -134,9 +135,9 @@ export async function currentThinkingProfile(ai: Ai, samples: WritingSample[], p
     const observations = parseThinkingProfile(replyText(result) ?? "");
     if (!observations) return { profile: previous, refreshed: false };
     return { profile: { sampleIds: ids, sourceWordCount: evidence.wordCount, createdAt: now, observations }, refreshed: true };
-  } catch {
-    // Metadata only. The transcript and the observations are never logged.
-    console.error(JSON.stringify({ message: "Thinking profile call failed", code: "THINKING_PROFILE_FAILED" }));
+  } catch (error) {
+    // Status, code and the provider's message. The transcript and the observations are never logged.
+    logAiFailure("thinking_profile", classifyAiError(error));
     return { profile: previous, refreshed: false };
   }
 }
