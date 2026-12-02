@@ -318,3 +318,11 @@ Entries up to and including the first real-document run were reconstructed on 1 
   - Migration 0006 (two new tables) is written. It has not been applied to production. Without it the voice pass uses exemplars as before, and the build route answers that the database needs an update and makes no model call.
 - Not measured: anything on a real model or the owner's corpus. No live call was made. The owner's reviewer builds the pairs and runs the held-out check in production, and that run is the first real data point for the research question.
 - Neurons used: 0.
+
+## 2026-12-02 · Transfer pairs release deployed
+
+- Commits: 5111e90 (pairs, held-out check, gates, thinking profile rules), b239efb (storage, routes, Profile page).
+- Worker version: a813d3d7-69e0-4447-8a21-0003a053eaec. This entry is a documentation commit and triggers one more build of the same code.
+- Change: none beyond the commits. Migration 0006 is not applied to production.
+- Metrics: the build check passed. Signed out, `/api/health` and `/api/transfer-pairs` answer 302 to the Access login. Neurons used by this task: 0. The day's total stands at 4,830.
+- Outcome: deployed and inert until the migration is applied and the pairs are built. Until then every transform runs as before, on exemplars.
