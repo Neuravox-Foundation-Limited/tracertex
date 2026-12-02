@@ -154,30 +154,32 @@ describe("choosing pairs for a section", () => {
     pair("talk:1", { kind: "spoken", register: "informal" }), pair("talk:2", { kind: "spoken", register: "informal" }),
   ];
 
-  it("shows four to six pairs in the draft's register, matched to the section's kinds of sentence, one per source first", () => {
-    const section = "The council should repeat the review before any closure. It should ask the readers what they came for. Agree the measures with the librarians first.";
-    const chosen = selectPairs(section, pool, "formal");
-    expect(chosen).toHaveLength(5);
+  it("draws pairs in the draft's register at random by seed, as many as fit the word budget", () => {
+    const chosen = selectPairs(pool, "formal", 5);
+    expect(chosen).toHaveLength(9);
     expect(chosen.every((item) => item.register === "formal" && item.kind !== "spoken")).toBe(true);
-    expect(chosen.filter((item) => item.sentenceFunction === "recommendation")).toHaveLength(3);
-    expect(new Set(chosen.slice(0, 3).map((item) => item.sourceId)).size).toBe(3);
-    const evidence = selectPairs("A 2026 review found that 31% of water was lost. The survey counted 40 visits a week.", pool, "formal");
-    expect(evidence.filter((item) => item.sentenceFunction === "evidence")).toHaveLength(3);
+    expect(selectPairs(pool, "formal", 5)).toEqual(chosen);
+    expect(new Set([1, 2, 3, 4, 5, 6].map((seed) => selectPairs(pool, "formal", seed).map((item) => item.id).join(","))).size).toBeGreaterThan(1);
+    // A tighter budget sends fewer, and never fewer than four.
+    expect(selectPairs(pool, "formal", 5, 60)).toHaveLength(4);
+    // The draw does not look at what any passage is about or what its sentences do.
+    const functions = new Set(chosen.map((item) => item.sentenceFunction));
+    expect(functions.size).toBeGreaterThan(1);
   });
 
   it("never shows a spoken pair to a formal or neutral draft, and may show one to a conversational draft", () => {
-    for (const register of ["formal", "neutral"] as const) { expect(showablePairs(pool, register).some((item) => item.kind === "spoken")).toBe(false); expect(selectPairs("A plain claim about the matter.", pool, register).some((item) => item.kind === "spoken")).toBe(false); }
+    for (const register of ["formal", "neutral"] as const) { expect(showablePairs(pool, register).some((item) => item.kind === "spoken")).toBe(false); expect(selectPairs(pool, register, 3).some((item) => item.kind === "spoken")).toBe(false); }
     expect(showablePairs(pool, "conversational").filter((item) => item.kind === "spoken")).toHaveLength(2);
-    expect(selectPairs("I went there and it was shut.", pool, "conversational").every((item) => item.register === "informal")).toBe(true);
+    expect(selectPairs(pool, "conversational", 3).every((item) => item.register === "informal")).toBe(true);
   });
 
   it("puts natural pairs first, fills from the other written register only when its own is short, and shows none when there are too few", () => {
     const natural = pair("edit:natural:0", { origin: "natural", kind: "edited" });
-    expect(selectPairs("A plain claim about the matter.", [...pool, natural], "formal")[0]).toBe(natural);
+    expect(selectPairs([...pool, natural], "formal", 9)[0]).toBe(natural);
     const thin = [pair("a:1"), pair("a:2"), pair("note:1", { register: "informal" }), pair("note:2", { register: "informal" })];
-    expect(selectPairs("A plain claim.", thin, "formal")).toHaveLength(4);
-    expect(selectPairs("A plain claim.", thin.slice(0, 3), "formal")).toEqual([]);
-    expect(selectPairs("A plain claim.", [pair("talk:1", { kind: "spoken", register: "informal" }), pair("talk:2", { kind: "spoken", register: "informal" }), pair("talk:3", { kind: "spoken", register: "informal" }), pair("talk:4", { kind: "spoken", register: "informal" })], "formal")).toEqual([]);
+    expect(selectPairs(thin, "formal", 1)).toHaveLength(4);
+    expect(selectPairs(thin.slice(0, 3), "formal", 1)).toEqual([]);
+    expect(selectPairs(Array.from({ length: 4 }, (_, index) => pair(`talk:${index}`, { kind: "spoken", register: "informal" })), "formal", 1)).toEqual([]);
   });
 
   it("turns speech into one line of connectives for a formal draft, never into an example", () => {
@@ -204,6 +206,15 @@ describe("the voice pass is shown the task done", () => {
     expect(block).toContain("Where the passage already reads like the right-hand side, leave it.");
   });
 
+  it("shows exemplars by default, so the conditions of the controlled test differ in nothing else", async () => {
+    const prompts: string[] = [];
+    const run = vi.fn(async (_model: string, options: unknown) => { const prompt = promptOf(options); prompts.push(prompt); return { response: prompt.startsWith("PASS 1") ? tagged(prompt, "passage") : tagged(prompt, "current_draft") }; });
+    const result = await transformWithProfile({ run } as unknown as Ai, MEMO_BLANK_LINES, profile, fingerprint, { pairs: formalPairs });
+    expect(prompts.filter((prompt) => prompt.startsWith("PASS 2")).every((prompt) => prompt.includes("GENUINE WRITING BY THIS WRITER") && !prompt.includes("TRANSFER PAIRS"))).toBe(true);
+    expect(result.diagnostics.condition.examples).toBe("exemplars");
+    expect(result.diagnostics.evidence.pairs.sent.pairs).toBe(0);
+  });
+
   it("replaces the exemplar block in the voice prompt with the pair block, and keeps the gates' rules", () => {
     const block = transferPairBlock(formalPairs.slice(0, 5));
     const withPairs = buildVoicePrompt(draft, draft, [], profile, fingerprint, { register: "formal", pairBlock: block });
@@ -221,12 +232,12 @@ describe("the voice pass is shown the task done", () => {
     const prompts: string[] = [];
     const run = vi.fn(async (_model: string, options: unknown) => { const prompt = promptOf(options); prompts.push(prompt); return { response: prompt.startsWith("PASS 1") ? recastMemo(tagged(prompt, "passage")) : prompt.startsWith("PASS 2") ? tagged(prompt, "current_draft") : prompt.startsWith("FAITHFULNESS CHECK") ? '{"flags":[]}' : '{"closer":"A","confidence":0.8}' }; });
     const spoken = Array.from({ length: 5 }, (_, index) => pair(`talk:${index}`, { kind: "spoken", register: "informal", original: "so we counted heads because nobody had asked so we went back", neutral: "Therefore we counted the people present, since no one had enquired, and returned." }));
-    const result = await transformWithProfile({ run } as unknown as Ai, MEMO_BLANK_LINES, profile, fingerprint, { random: () => 0, pairs: [...formalPairs, ...spoken] });
+    const result = await transformWithProfile({ run } as unknown as Ai, MEMO_BLANK_LINES, profile, fingerprint, { random: () => 0, pairs: [...formalPairs, ...spoken], examples: "pairs", seed: 11 });
     const voice = prompts.filter((prompt) => prompt.startsWith("PASS 2")); const structural = prompts.filter((prompt) => prompt.startsWith("PASS 1"));
     expect(voice).toHaveLength(6);
-    for (const prompt of voice) { expect(prompt).toContain("TRANSFER PAIRS"); expect(prompt.match(/<this_writer>/g)).toHaveLength(5); expect(prompt).not.toContain("counted heads"); expect(prompt).toContain("IN SPEECH this person links points with"); }
+    for (const prompt of voice) { expect(prompt).toContain("TRANSFER PAIRS"); expect(prompt.match(/<this_writer>/g)).toHaveLength(8); expect(prompt).not.toContain("counted heads"); expect(prompt).toContain("IN SPEECH this person links points with"); }
     for (const prompt of structural) expect(prompt).not.toContain("TRANSFER PAIRS");
-    expect(result.diagnostics.evidence.pairs).toEqual({ available: { total: 13, formal: 8, informal: 0, spoken: 5, natural: 0 }, sent: { pairs: 5, formal: 5, informal: 0, sectionsWithPairs: 6 } });
+    expect(result.diagnostics.evidence.pairs).toEqual({ available: { total: 13, formal: 8, informal: 0, spoken: 5, natural: 0 }, sent: { pairs: 8, formal: 8, informal: 0, sectionsWithPairs: 6 } });
     expect(prompts.filter((prompt) => prompt.startsWith("FAITHFULNESS CHECK")).length).toBeGreaterThan(0);
     expect(result.sections.filter((section) => section.outcome !== "preserved").every((section) => section.coverage !== undefined)).toBe(true);
     expect(JSON.stringify(result.diagnostics.evidence)).not.toContain("generic version");
@@ -235,7 +246,7 @@ describe("the voice pass is shown the task done", () => {
   it("falls back to exemplars when the writer has too few pairs", async () => {
     const prompts: string[] = [];
     const run = vi.fn(async (_model: string, options: unknown) => { const prompt = promptOf(options); prompts.push(prompt); return { response: prompt.startsWith("PASS 1") ? tagged(prompt, "passage") : tagged(prompt, "current_draft") }; });
-    const result = await transformWithProfile({ run } as unknown as Ai, MEMO_BLANK_LINES, profile, fingerprint, { pairs: formalPairs.slice(0, 2) });
+    const result = await transformWithProfile({ run } as unknown as Ai, MEMO_BLANK_LINES, profile, fingerprint, { pairs: formalPairs.slice(0, 2), examples: "pairs" });
     expect(prompts.filter((prompt) => prompt.startsWith("PASS 2")).every((prompt) => prompt.includes("GENUINE WRITING BY THIS WRITER") && !prompt.includes("TRANSFER PAIRS"))).toBe(true);
     expect(result.diagnostics.evidence.pairs.sent).toEqual({ pairs: 0, formal: 0, informal: 0, sectionsWithPairs: 0 });
   });

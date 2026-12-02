@@ -36,21 +36,41 @@ const registerOf = (excerpt: Excerpt): EvidenceRegister => excerpt.register ?? r
 /** Words of exemplar text placed in front of the model for one request. */
 export const EXEMPLAR_WORD_BUDGET = 600;
 
+/** A small repeatable random number generator. The same seed always gives the same order. */
+export function seededRandom(seed: number): () => number {
+  let state = (seed >>> 0) || 1;
+  return () => { state = (state + 0x6D2B79F5) >>> 0; let t = state; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+export function seededShuffle<T>(items: T[], seed: number): T[] {
+  const random = seededRandom(seed); const result = [...items];
+  for (let index = result.length - 1; index > 0; index -= 1) { const other = Math.floor(random() * (index + 1)); [result[index], result[other]] = [result[other]!, result[index]!]; }
+  return result;
+}
+/** A seed from a text, so the same draft always draws the same examples. */
+export function seedOf(text: string): number {
+  let hash = 2166136261;
+  for (const char of text) { hash ^= char.codePointAt(0)!; hash = Math.imul(hash, 16777619) >>> 0; }
+  return hash;
+}
+
 /**
  * Excerpts for one draft, within a word budget. Register match comes first: a
- * formal draft is shown the writer's formal writing before anything else.
- * Variety comes second: one excerpt from each source before a second from any.
- * Pasted samples and authored calibration tasks outrank the revision task,
- * which starts from supplied prose.
+ * formal draft is shown the writer's formal writing and nothing else when
+ * there is enough of it. Inside the register the choice is random, with a
+ * seed, and takes one excerpt from each source before a second from any.
+ *
+ * Examples are deliberately not chosen for being about the same thing or
+ * doing the same job as the draft: selecting by content similarity is known
+ * to make imitation worse, because the model copies content instead of style.
  */
-export function selectExemplars(draft: string, fingerprint: StyleFingerprint, maximumWords = EXEMPLAR_WORD_BUDGET): Excerpt[] {
+export function selectExemplars(draft: string, fingerprint: StyleFingerprint, maximumWords = EXEMPLAR_WORD_BUDGET, seed = seedOf(draft)): Excerpt[] {
   const preferred = registerFor(draft);
   const formal = isFormalDraft(draft.toLowerCase()); const informal = preferred[0] === "personal";
   const wanted: EvidenceRegister | undefined = formal ? "formal" : informal ? "informal" : undefined;
-  const taskRank = (excerpt: Excerpt) => excerpt.taskType === "sample" ? (registerOf(excerpt) === wanted ? -1 : 1.5) : preferred.indexOf(excerpt.taskType);
   const bySource = new Map<string, Excerpt[]>();
   for (const excerpt of fingerprint.representativeExcerpts) bySource.set(excerpt.sessionId, [...(bySource.get(excerpt.sessionId) ?? []), excerpt]);
-  const sources = [...bySource.values()].sort((a, b) => taskRank(a[0]!) - taskRank(b[0]!));
+  // Stable order first, so the shuffle depends on the seed and on nothing else.
+  const sources = seededShuffle([...bySource.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, excerpts]) => seededShuffle(excerpts, seed)), seed);
   // A personal, conversational sample is the weakest evidence for a formal
   // source. It is used only when there is too little other genuine writing.
   const matching = sources.filter((source) => !wanted || registerOf(source[0]!) === wanted);

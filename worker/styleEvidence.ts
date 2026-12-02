@@ -2,7 +2,7 @@ import type { AppUser, CalibrationTaskType, EvidenceKind, EvidenceRegister, Styl
 import { buildStyleFingerprint, needsEvidenceRefresh, refreshEvidence, selectExemplars } from "../src/profile/styleFingerprint";
 import { classifyAiError, logAiFailure } from "./aiErrors";
 import { loadActiveProfile } from "./profileApi";
-import { currentThinkingProfile } from "./thinkingProfile";
+import { currentChecklist } from "./styleChecklist";
 
 /**
  * Style evidence held on the server: genuine calibration sessions and the
@@ -145,7 +145,7 @@ function measuredPatterns(fingerprint: StyleFingerprint, sessions: WritingSessio
   };
 }
 
-export interface RebuildResult { rebuilt: boolean; version?: number; sessions?: number; samples?: number; sourceWordCount?: number; summaryRefreshed?: boolean; thinkingProfileRefreshed?: boolean }
+export interface RebuildResult { rebuilt: boolean; version?: number; sessions?: number; samples?: number; sourceWordCount?: number; summaryRefreshed?: boolean; thinkingProfileRefreshed?: boolean; checklistRefreshed?: boolean; checklistEntries?: number }
 
 /**
  * Builds a new fingerprint version from everything the server holds for this
@@ -166,13 +166,17 @@ export async function rebuildFingerprint(db: EvidenceDatabase, ai: Ai, user: Pic
   else if (!refresh && previous) { fingerprint.rhetoricalPatterns = previous.rhetoricalPatterns; fingerprint.confidence.rhetoricalPatterns = previous.confidence.rhetoricalPatterns; }
   else { fingerprint.rhetoricalPatterns = measuredPatterns(fingerprint, sessions); fingerprint.confidence.rhetoricalPatterns = 0; }
   fingerprint.confidence.overall = Math.round((fingerprint.confidence.statistics + fingerprint.confidence.exemplars + fingerprint.confidence.rhetoricalPatterns) / 3);
-  // The thinking profile comes from spoken samples alone. It is rebuilt with
-  // one model call when that set changes and is otherwise carried forward.
-  const thinking = await currentThinkingProfile(ai, samples, previous?.thinkingProfile);
-  if (thinking.profile) fingerprint.thinkingProfile = thinking.profile; else delete fingerprint.thinkingProfile;
+  // The thinking profile is no longer used in generation. What was stored is
+  // kept as it is, and no model call is spent on rebuilding it.
+  if (previous?.thinkingProfile) fingerprint.thinkingProfile = previous.thinkingProfile;
+  // The style checklist is rebuilt with one model call only when the written
+  // corpus has changed. Its quotations are the writer's own text and stay in
+  // the fingerprint. A failed call keeps the previous checklist.
+  const checklist = await currentChecklist(ai, sessions, samples, previous?.styleChecklist);
+  if (checklist.checklist) fingerprint.styleChecklist = checklist.checklist;
   const fingerprintId = crypto.randomUUID();
   await db.prepare("INSERT INTO style_fingerprints (id, user_id, writer_profile_id, version, fingerprint_json, source_session_count, source_word_count, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(fingerprintId, user.id, profile.id, fingerprint.version, JSON.stringify({ ...fingerprint, id: fingerprintId, writerProfileId: profile.id }), fingerprint.sourceSessionIds.length, fingerprint.sourceWordCount, fingerprint.createdAt, fingerprint.updatedAt).run();
-  return { rebuilt: true, version: fingerprint.version, sessions: sessions.length, samples: samples.length, sourceWordCount: fingerprint.sourceWordCount, summaryRefreshed: Boolean(synthesized), thinkingProfileRefreshed: thinking.refreshed };
+  return { rebuilt: true, version: fingerprint.version, sessions: sessions.length, samples: samples.length, sourceWordCount: fingerprint.sourceWordCount, summaryRefreshed: Boolean(synthesized), thinkingProfileRefreshed: false, checklistRefreshed: checklist.refreshed, checklistEntries: checklist.checklist?.entries.length ?? 0 };
 }
 
 /**

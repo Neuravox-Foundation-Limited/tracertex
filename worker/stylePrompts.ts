@@ -175,9 +175,9 @@ const STABLE_VS_INCIDENTAL = `WHAT COUNTS AS THIS WRITER'S STYLE
 - Incidental, never transfer it: "I think", "I guess" and other first-person framing, conversational fillers, typos and missing apostrophes, spoken constructions, the topics and nouns of the examples, and runs of repeated "and"/"or".`;
 
 /** Genuine excerpts chosen for this draft, with punctuation intact, plus what may and may not be taken from them. */
-export function fingerprintContext(fingerprint: StyleFingerprint | undefined, draft = ""): string {
+export function fingerprintContext(fingerprint: StyleFingerprint | undefined, draft = "", seed?: number): string {
   if (!fingerprint) return `${STABLE_VS_INCIDENTAL}\n\nNo genuine text excerpts are available yet. Apply the measured profile decisively without inventing unsupported habits.`;
-  const examples = selectExemplars(draft, fingerprint).map((excerpt, index) => `Example ${index + 1} (${excerpt.taskType === "sample" ? `${excerpt.register ?? "own"} writing sample` : `${excerpt.taskType} writing`}):\n<example>${excerpt.text}</example>`).join("\n\n");
+  const examples = selectExemplars(draft, fingerprint, undefined, seed).map((excerpt, index) => `Example ${index + 1} (${excerpt.taskType === "sample" ? `${excerpt.register ?? "own"} writing sample` : `${excerpt.taskType} writing`}):\n<example>${excerpt.text}</example>`).join("\n\n");
   return `${STABLE_VS_INCIDENTAL}\n\nGENUINE WRITING BY THIS WRITER (evidence of how they build and connect sentences; never borrow its facts, topics or register)\n${examples || "No excerpt is long enough yet."}`;
 }
 
@@ -271,7 +271,7 @@ export function formRules(passage: string, fingerprint?: StyleFingerprint): stri
  * writer's own examples show a different way of building them. Difference
  * from the source is not a goal: a sentence that already fits stays.
  */
-export function buildStructuralPrompt(passage: string, fingerprint?: StyleFingerprint, register: SourceRegister = detectSourceRegister(passage)): string {
+export function buildStructuralPrompt(passage: string, fingerprint?: StyleFingerprint, register: SourceRegister = detectSourceRegister(passage), seed?: number): string {
   const rhythm = rhythmFor(fingerprint, register);
   return `PASS 1 OF 2 — SENTENCE CONSTRUCTION
 
@@ -291,7 +291,7 @@ ${architectureBrief(rhythm, register)}
 
 ${passageBrief(passage, rhythm, register)}
 
-${fingerprintContext(fingerprint, passage)}
+${fingerprintContext(fingerprint, passage, seed)}
 
 ${buildContentLedger(passage)}
 
@@ -304,7 +304,60 @@ ${passage}
 </passage>`;
 }
 
-export interface VoicePromptOptions { corrective?: boolean; register?: SourceRegister; includeSource?: boolean; repairs?: string[]; /** No written evidence in this register: sentences keep their boundaries and only expression changes. */ keepBoundaries?: boolean; /** The transfer pair block for this section. When given it replaces the block of exemplars: the model is shown the task done, not just its result. */ pairBlock?: string; /** One line of connectives from the writer's speech. Vocabulary only. */ speechLine?: string }
+export interface VoicePromptOptions { corrective?: boolean; register?: SourceRegister; includeSource?: boolean; repairs?: string[]; /** No written evidence in this register: sentences keep their boundaries and only expression changes. */ keepBoundaries?: boolean; /** The transfer pair block for this section. When given it replaces the block of exemplars: the model is shown the task done, not just its result. */ pairBlock?: string; /** One line of connectives from the writer's speech. Vocabulary only. */ speechLine?: string;
+  /** The writer's style checklist as a prompt block. When given, this pass revises against it and scores itself. */
+  checklistBlock?: string;
+  /** Preference statements inferred from the writer's own revisions, as a prompt block. */
+  preferencesBlock?: string;
+  /** The checklist fields the revision scores itself on. */
+  criteria?: string[];
+  /** Seed for the random draw of exemplars. */
+  seed?: number }
+
+/**
+ * The self-check a revision runs on itself: score the result on the criteria
+ * taken from the checklist, fix the weakest once, and report the scores on a
+ * last line that the engine reads and removes.
+ */
+export function selfCheck(criteria: string[] | undefined): string {
+  if (!criteria?.length) return "";
+  return `
+
+SELF-CHECK BEFORE YOU ANSWER
+1. Revise the draft against the checklist${criteria.length ? "" : ""} and the writer's preferences above.
+2. Score your revision from 1 to 5 on each of these: ${criteria.join(", ")}. 5 means it does what the checklist says this writer does. 1 means it does not.
+3. Take the criterion you scored lowest and fix the passage on that one point, without breaking any rule above.
+4. After the passage, on one final line of its own, report the scores of the passage you are returning, in exactly this form:
+SCORES: ${criteria.map((name) => `${name}=<1 to 5>`).join("; ")}; weakest=<the criterion you fixed>`;
+}
+
+const SCORE_LINE = /\n?[ \t]*SCORES\s*:\s*([^\n]+)\s*$/i;
+export interface SelfScore { scores: Record<string, number>; weakest?: string }
+
+/** Splits a revision from the score line that follows it. A reply with no readable score line is returned whole, with no scores. */
+export function parseSelfScore(raw: string, criteria: string[] = []): { text: string; selfScore?: SelfScore } {
+  const match = raw.match(SCORE_LINE);
+  if (!match) return { text: raw.trim() };
+  const scores: Record<string, number> = {}; let weakest: string | undefined;
+  for (const part of match[1]!.split(/[;,]/)) {
+    const [name, value] = part.split("=").map((piece) => piece.trim().toLowerCase());
+    if (!name || !value) continue;
+    if (name === "weakest") { if (!criteria.length || criteria.includes(value)) weakest = value; continue; }
+    const score = Number(value);
+    if ((!criteria.length || criteria.includes(name)) && Number.isInteger(score) && score >= 1 && score <= 5) scores[name] = score;
+  }
+  return { text: raw.slice(0, match.index).trim(), ...(Object.keys(scores).length ? { selfScore: { scores, ...(weakest ? { weakest } : {}) } } : {}) };
+}
+
+/** Preference statements as a prompt block: what the writer chose over what the text had, and how often. */
+export function preferencesBlock(preferences: Array<{ statement: string; count: number; postEdits: number }>): string {
+  if (!preferences.length) return "";
+  return [
+    "WHAT THIS WRITER CHANGES (inferred from their own revisions, with the number of revisions that show each)",
+    ...preferences.map((item) => `- ${item.statement} (${item.count} revision${item.count === 1 ? "" : "s"}${item.postEdits ? `, ${item.postEdits} of them corrections of an earlier TracerText rewrite` : ""})`),
+    "Where the draft has what the writer changes away from, make the change the writer makes. Where it does not, leave it.",
+  ].join("\n");
+}
 
 /**
  * Pass 2. The question is "what in this draft does not read like this
@@ -348,7 +401,9 @@ ${registerDirection(register)}
 
 ${options.keepBoundaries ? "" : architectureBrief(rhythm, register)}
 
-${thinkingBrief(fingerprint)}
+${options.checklistBlock ?? ""}
+
+${options.preferencesBlock ?? ""}
 
 ${voiceTendencies(fingerprint)}
 
@@ -356,13 +411,13 @@ ${writerProfileToStyleContext(profile)}
 
 ${options.speechLine ?? ""}
 
-${options.pairBlock ? `${STABLE_VS_INCIDENTAL}\n\n${options.pairBlock}` : fingerprintContext(fingerprint, source)}
+${options.pairBlock ? `${STABLE_VS_INCIDENTAL}\n\n${options.pairBlock}` : fingerprintContext(fingerprint, source, options.seed)}
 
 ${buildContentLedger(source)}
 
 ${FIXED_CONTENT}
 
-${OUTPUT_RULE}
+${OUTPUT_RULE}${selfCheck(options.criteria)}
 
 <current_draft>
 ${current}

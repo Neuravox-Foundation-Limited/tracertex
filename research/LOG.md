@@ -360,3 +360,25 @@ Entries up to and including the first real-document run were reconstructed on 1 
 - Hypothesis: none yet. This makes the research input exist. Whether it helps is what the controlled test will measure.
 - Metrics: 345 tests passing (295 before), all on the stand-in model. Neurons used: 0.
 - Outcome: built. Migration 0007 is written and not applied.
+
+## 2026-12-02 · Revision traces release deployed
+
+- Commit: f4c22c9. Worker version: c6a46cdd-3cfd-4890-8ad3-572352061dad.
+- Change: none beyond the commit. Migration 0007 is not applied to production.
+- Metrics: the build check passed. Signed out, `/api/health` answers 302 to the Access login. Neurons used: 0.
+- Outcome: deployed. Until the migration is applied, revision pairs are derived in the browser and not stored.
+
+## 2026-12-02 · Checklist, draft then revise, three conditions, held-out check v2
+
+- Commit: this commit (parent f4c22c9). Worker version in the deploy entry that follows.
+- Change:
+  - Style checklist: fixed schema, at least two quotations per entry, each checked against the writer's text. Built with the fingerprint by one model call when the written corpus changes. Stored in the fingerprint and never logged.
+  - The second pass revises against the checklist and the preference statements, scores itself on up to five criteria and fixes the weakest. The score line is read and removed.
+  - The thinking profile is no longer sent to generation or to the style judge, and no model call is spent on rebuilding it.
+  - Examples: register, then a seeded random draw. Not content or function.
+  - `condition` and `seed` parameters on `/api/transform`, recorded in metadata.
+  - Held-out check v2 with three conditions, sources held back whole, and three measures.
+- Hypothesis: stated in the protocol in README.md. Not tested here.
+- Metrics: 367 tests passing (345 before), all on the stand-in model. No result of the controlled test is recorded, because the criterion for support is not yet stated. Neurons used: 0.
+- Not done, because the owner's instruction was cut off part way through Part C item 3: the criterion for support in the protocol, and Part D, the readability question that Part B refers to.
+- Outcome: built and waiting on the rest of the instruction.

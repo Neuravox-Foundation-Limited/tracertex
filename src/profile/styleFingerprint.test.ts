@@ -20,7 +20,8 @@ describe("style fingerprint", () => {
   });
   it("retrieves genuine examples in a task/register-aware order", () => {
     const fingerprint = buildStyleFingerprint([session("explain", "explanation"), session("argue", "argument")], profile);
-    expect(heuristicExemplarRetriever.retrieve("The policy should improve delivery.", fingerprint, 4)[0]?.taskType).toBe("argument");
+    // Both are formal writing. Which comes first is a seeded random draw, not a match on what the draft is about.
+    expect(heuristicExemplarRetriever.retrieve("The policy should improve delivery.", fingerprint, 4).map((item) => item.taskType).sort()).toEqual(["argument", "explanation"]);
   });
   it("keeps punctuation and sentence boundaries in exemplars", () => {
     const text = "A budget is not a list of what you want to spend. It is a decision about what matters, made before the money arrives. When a household writes one down, three things usually happen: the fixed costs become visible, the small leaks become visible, and the argument finally has something concrete to point at. Most people skip the second step.";
@@ -32,10 +33,10 @@ describe("style fingerprint", () => {
   it("orders exemplars for a formal draft and leaves the personal sample out when others exist", () => {
     const fingerprint = buildStyleFingerprint([session("personal", "personal"), session("revise", "revision"), session("explain", "explanation"), session("argue", "argument")], profile);
     const formal = heuristicExemplarRetriever.retrieve("The policy should therefore improve delivery.", fingerprint, 4).map((item) => item.taskType);
-    expect(formal).toEqual(["argument", "explanation", "revision"]);
+    expect([...formal].sort()).toEqual(["argument", "explanation", "revision"]);
     expect(heuristicExemplarRetriever.retrieve("Yesterday I felt tired and my day went slowly.", fingerprint, 4)[0]?.taskType).toBe("personal");
     const thin = buildStyleFingerprint([session("personal", "personal"), session("argue", "argument")], profile);
-    expect(heuristicExemplarRetriever.retrieve("The policy should improve delivery.", thin, 4).map((item) => item.taskType)).toEqual(["argument", "personal"]);
+    expect(heuristicExemplarRetriever.retrieve("The policy should improve delivery.", thin, 4).map((item) => item.taskType).sort()).toEqual(["argument", "personal"]);
   });
   it("measures actionable sentence rhythm from genuine writing only", () => {
     const authored = "Short claim. This second sentence is a good deal longer and carries a subordinate clause, because the writer chains ideas. When pressed, the writer opens with a clause. However, connectives appear too. In practice the lengths vary widely from one sentence to the next, which is the point; nothing settles.";
@@ -79,9 +80,14 @@ describe("style fingerprint", () => {
     const total = formal.reduce((sum, excerpt) => sum + wordsIn(excerpt.text), 0);
     expect(total).toBeGreaterThan(450);
     expect(total).toBeLessThanOrEqual(EXEMPLAR_WORD_BUDGET);
-    // A formal draft sees the formal pasted sample first, then formal calibration writing, and no informal text.
-    expect(formal[0]).toMatchObject({ sessionId: "report", taskType: "sample", register: "formal" });
-    expect(formal.map((excerpt) => excerpt.sessionId).slice(0, 3)).toEqual(["report", "argue", "explain"]);
+    // A formal draft sees formal writing only: the pasted sample and the formal calibration tasks.
+    expect(new Set(formal.map((excerpt) => excerpt.sessionId))).toEqual(new Set(["report", "argue", "explain"]));
+    // Inside the register the draw is random by seed: the same seed gives the same examples, another seed another order.
+    expect(selectExemplars("The policy should therefore improve delivery.", fingerprint, undefined, 7)).toEqual(selectExemplars("The policy should therefore improve delivery.", fingerprint, undefined, 7));
+    const orders = new Set([1, 2, 3, 4, 5, 6].map((seed) => selectExemplars("The policy should therefore improve delivery.", fingerprint, undefined, seed).map((excerpt) => excerpt.sessionId).slice(0, 3).join(",")));
+    expect(orders.size).toBeGreaterThan(1);
+    // The examples do not depend on what the draft is about, only on its register and the seed.
+    expect(selectExemplars("The council should therefore fund the harbour repairs.", fingerprint, undefined, 7).map((excerpt) => excerpt.text)).toEqual(selectExemplars("The policy should therefore improve delivery.", fingerprint, undefined, 7).map((excerpt) => excerpt.text));
     expect(formal.some((excerpt) => excerpt.sessionId === "personal" || excerpt.sessionId === "note")).toBe(false);
     // One excerpt from each source before a second from any.
     expect(new Set(formal.slice(0, 3).map((excerpt) => excerpt.sessionId)).size).toBe(3);

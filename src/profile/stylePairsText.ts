@@ -20,3 +20,15 @@ export function heldOutLine(report: HeldOut | undefined): string {
   if (report.status !== "completed") return "Held-out check: no passage could be converted. Please try again later.";
   return `Held-out check: generic ${report.overlapGeneric.toFixed(2)}, converted ${report.overlapConverted.toFixed(2)}, ${report.improved} of ${report.converted} closer to your writing.`;
 }
+
+export interface ConditionScore { converted: number; charNgram: number; closer: { wordOverlap: number; charNgram: number; functionWords: number } }
+export interface ConditionsReport { status: string; seed: number; passages: number; heldSources: number; generic: { charNgram: number }; conditions: Partial<Record<"exemplars" | "checklist" | "traces", ConditionScore>> }
+
+/** The three-condition check in one sentence of numbers: closeness to your own writing by shared character sequences, and how many passages moved closer. */
+export function conditionsLine(report: ConditionsReport | undefined): string {
+  if (!report) return "";
+  if (report.status === "too_few_sources") return "Three-condition check: there are too few separate pieces of your writing to hold one back.";
+  if (report.status !== "completed") return "Three-condition check: the model did not answer.";
+  const part = (name: "exemplars" | "checklist" | "traces", label: string) => { const score = report.conditions[name]; return score ? `${label} ${score.charNgram.toFixed(2)} (${score.closer.charNgram} of ${score.converted} closer)` : `${label} not run`; };
+  return `Three-condition check on ${report.passages} held-out ${report.passages === 1 ? "passage" : "passages"}, seed ${report.seed}: generic ${report.generic.charNgram.toFixed(2)}, ${part("exemplars", "exemplars")}, ${part("checklist", "checklist")}, ${part("traces", "traces")}.`;
+}

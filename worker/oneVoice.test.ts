@@ -6,8 +6,8 @@ import { PRONOUN_SLIP, SEQUENCE_SLIP } from "./fixtures/meaningSlips";
 import { FORMAL_PROSE, FORMAL_SAMPLE } from "./fixtures/writerSamples";
 import { boundariesChanged, measureDivision, overSplit } from "./styleForm";
 import { assessSafety, fluencyPenalty, markerChanges, repeatedDemonstrativeOpenings, tailRestatements } from "./styleGuards";
-import { buildFaithfulnessPrompt, buildStyleJudgePrompt, parseFaithfulness } from "./styleJudges";
-import { architectureFor, buildHarmonisePrompt, buildStructuralPrompt, buildVoicePrompt, formRules, rhythmFor, thinkingBrief } from "./stylePrompts";
+import { buildFaithfulnessPrompt, parseFaithfulness } from "./styleJudges";
+import { architectureFor, buildHarmonisePrompt, buildStructuralPrompt, formRules, rhythmFor, thinkingBrief } from "./stylePrompts";
 import { rankCandidates, safetyOptionsFor, transformWithProfile, VOICE_MEDIAN_DISTANCE } from "./styleTransformer";
 
 const profile = {
@@ -182,62 +182,44 @@ describe("sequence and connective fidelity", () => {
   });
 });
 
-describe("spoken evidence and the thinking profile", () => {
+describe("the thinking profile is kept and no longer used", () => {
   const speaker: StyleFingerprint = { ...formalWriter, thinkingProfile };
 
-  it("gives the voice pass the thinking profile, for emphasis, order, connectives and words only", () => {
-    const brief = thinkingBrief(speaker);
-    expect(brief).toContain("HOW THIS PERSON MAKES A POINT");
-    expect(brief).toContain("States the conclusion first where a default writer builds up to it. (seen 7 times)");
-    expect(brief).toContain("They say nothing about sentence length, punctuation or where sentences divide.");
+  it("still renders, for anyone reading the stored data", () => {
+    expect(thinkingBrief(speaker)).toContain("States the conclusion first where a default writer builds up to it. (seen 7 times)");
     expect(thinkingBrief(formalWriter)).toBe("");
-    expect(buildVoicePrompt(formalDraft, formalDraft, [], profile, speaker)).toContain(brief);
-    expect(buildVoicePrompt(formalDraft, formalDraft, [], profile, formalWriter)).not.toContain("HOW THIS PERSON MAKES A POINT");
   });
 
-  it("never shows the construction pass the thinking profile or any spoken text", () => {
-    const transcript = "so the thing about the depot is it was shut and we went back and it was shut again you know ".repeat(40);
-    const withSpeech: StyleFingerprint = { ...buildStyleFingerprint(sessions, { ...profile, id: "profile" }, undefined, [FORMAL_SAMPLE, { id: "talk", register: "informal", kind: "spoken", text: transcript, createdAt: "2026-02-02" }]), thinkingProfile };
-    const structural = buildStructuralPrompt(formalDraft, withSpeech, "formal");
-    expect(structural).not.toContain("HOW THIS PERSON MAKES A POINT");
-    for (const prompt of [structural, buildVoicePrompt(formalDraft, formalDraft, [], profile, withSpeech), buildVoicePrompt("Yesterday I felt tired and my day went slowly.", "Yesterday I felt tired and my day went slowly.", [], profile, withSpeech)]) expect(prompt).not.toContain("the thing about the depot");
-    expect(withSpeech.statistics.rhythm).toEqual(formalWriter.statistics.rhythm);
+  it("is not sent to either generation pass or to the style judge", async () => {
+    const { ai, prompts } = fakeAi({ structural: (passage) => passage.replace("The framework was agreed with the regional offices before the assessment began", "Before the assessment began, the framework was agreed with the regional offices") });
+    const result = await transformWithProfile(ai, formalDraft, profile, speaker, candidateFirst);
+    expect(prompts().length).toBeGreaterThanOrEqual(3);
+    for (const prompt of prompts()) { expect(prompt).not.toContain("HOW THIS PERSON MAKES A POINT"); expect(prompt).not.toContain("speech_habits"); expect(prompt).not.toContain("States the conclusion first"); }
+    // The stored profile is untouched, and the metadata still says it exists.
+    expect(speaker.thinkingProfile).toEqual(thinkingProfile);
+    expect(result.diagnostics.evidence.thinkingObservations).toBe(3);
   });
 
   it("with no written evidence in the register, skips the construction pass and changes expression only", async () => {
     const { ai, prompts } = fakeAi({ voice: (draft) => draft.replace("supports that recommendation", "backs that recommendation") });
-    const result = await transformWithProfile(ai, formalDraft, profile, { ...informalWriter, thinkingProfile }, candidateFirst);
+    const result = await transformWithProfile(ai, formalDraft, profile, informalWriter, candidateFirst);
     expect(prompts().some((prompt) => prompt.startsWith("PASS 1"))).toBe(false);
     const voice = prompts().find((prompt) => prompt.startsWith("PASS 2"))!;
     expect(voice).toContain("SENTENCE BOUNDARIES ARE FIXED");
-    expect(voice).toContain("HOW THIS PERSON MAKES A POINT");
     expect(voice).not.toContain("WRITER'S SENTENCE ARCHITECTURE");
     expect(result.transformed).toBe(formalDraft.replace("supports that recommendation", "backs that recommendation"));
     expect(result.diagnostics.evidence.rhythm).toEqual({ basis: "source_draft", register: "formal" });
-    expect(result.diagnostics.evidence.thinkingObservations).toBe(3);
     // A candidate that splits a sentence anyway is refused.
     const split = fakeAi({ voice: (draft) => draft.replace(", and the evidence", ". The evidence") });
-    const kept = await transformWithProfile(split.ai, formalDraft, profile, informalWriter, candidateFirst);
-    expect(kept.transformed).toBe(formalDraft);
+    expect((await transformWithProfile(split.ai, formalDraft, profile, informalWriter, candidateFirst)).transformed).toBe(formalDraft);
   });
 
-  it("tells the style judge that speech habits show vocabulary and argument only", () => {
-    const withBoth = buildStyleJudgePrompt(["An example of the writer's prose."], "First text.", "Second text.", thinkingProfile.observations);
-    expect(withBoth).toContain("<examples>");
-    expect(withBoth).toContain("<speech_habits>\n- opening: States the conclusion first where a default writer builds up to it. (seen 7 times)");
-    expect(withBoth).toContain("They show nothing about sentence length, punctuation or sentence structure, so do not judge those against them.");
-    const speechOnly = buildStyleJudgePrompt([], "First text.", "Second text.", thinkingProfile.observations);
-    expect(speechOnly).not.toContain("<examples>");
-    expect(speechOnly).toContain("Judge only emphasis, the order of claim and reason, connectives and word choice.");
-    expect(buildStyleJudgePrompt(["An example."], "First text.", "Second text.")).not.toContain("speech_habits");
-  });
-
-  it("still runs the style judge for a writer known only from speech", async () => {
+  it("makes no style judge call for a writer with no written examples", async () => {
     const speechOnly: StyleFingerprint = { ...mixedWriter, representativeExcerpts: [], thinkingProfile };
     const { ai, prompts } = fakeAi({ structural: () => "In June, after the survey closes, the council will publish the results. It will then hold two open meetings in the town." });
     const result = await transformWithProfile(ai, "The council will publish the results in June, after the survey closes. It will then hold two open meetings in the town.", profile, speechOnly, candidateFirst);
-    expect(prompts().some((prompt) => prompt.startsWith("STYLE JUDGE") && prompt.includes("<speech_habits>"))).toBe(true);
-    expect(result.sections[0]!.styleJudge).toMatchObject({ winner: "candidate" });
+    expect(prompts().some((prompt) => prompt.startsWith("STYLE JUDGE"))).toBe(false);
+    expect(result.sections[0]!.styleJudge).toMatchObject({ winner: "unavailable" });
   });
 });
 

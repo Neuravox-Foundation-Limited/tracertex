@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Layers } from "lucide-react";
-import { heldOutLine, pairStatusLine, type HeldOut, type PairStatus } from "./stylePairsText";
+import { conditionsLine, heldOutLine, pairStatusLine, type ConditionsReport, type HeldOut, type PairStatus } from "./stylePairsText";
 
 async function errorFrom(response: Response, fallback: string): Promise<string> {
   const body = await response.json().catch(() => undefined) as { error?: unknown } | undefined;
@@ -17,6 +17,7 @@ export function StylePairs() {
   const [busy, setBusy] = useState<"build" | "check" | "">("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [conditions, setConditions] = useState<ConditionsReport>();
 
   const load = useCallback(async () => {
     try {
@@ -48,12 +49,24 @@ export function StylePairs() {
     finally { setBusy("") }
   }
 
+  /** The controlled test: exemplars, checklist and traces, on passages from a session held back whole. */
+  async function compare() {
+    setBusy("check"); setError(""); setMessage("");
+    try {
+      const response = await fetch("/api/evaluation/conditions", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+      if (!response.ok) throw new Error(await errorFrom(response, "The three-condition check could not be run."));
+      setConditions(await response.json() as ConditionsReport);
+    } catch (caught) { setError(caught instanceof Error ? caught.message : "The three-condition check could not be run."); }
+    finally { setBusy("") }
+  }
+
   const hasPairs = Boolean(status?.counts.total);
   return <section className="profile-section style-pairs">
     <div className="profile-section-title"><Layers size={20} /><div><h2>Style pairs</h2><p>Short passages of your writing, each paired with a generic version, so TracerText can see what you do differently.</p></div></div>
     <p className="add-writing-note" role="status">{pairStatusLine(status)}</p>
-    <div className="button-row"><button type="button" className="primary-button" disabled={busy !== ""} onClick={() => void build()}>{busy === "build" ? "Building…" : hasPairs ? "Rebuild style pairs" : "Build style pairs"}</button><button type="button" className="secondary-button" disabled={busy !== "" || !hasPairs} onClick={() => void check()}>{busy === "check" ? "Checking…" : "Run held-out check"}</button>{message && <span className="add-writing-status" role="status">{message}</span>}</div>
+    <div className="button-row"><button type="button" className="primary-button" disabled={busy !== ""} onClick={() => void build()}>{busy === "build" ? "Building…" : hasPairs ? "Rebuild style pairs" : "Build style pairs"}</button><button type="button" className="secondary-button" disabled={busy !== "" || !hasPairs} onClick={() => void check()}>{busy === "check" ? "Checking…" : "Run held-out check"}</button><button type="button" className="secondary-button" disabled={busy !== "" || !hasPairs} onClick={() => void compare()}>Run three-condition check</button>{message && <span className="add-writing-status" role="status">{message}</span>}</div>
     {status?.heldOut && <p className="add-writing-note style-pairs-result">{heldOutLine(status.heldOut)}</p>}
+    {conditions && <p className="add-writing-note style-pairs-result">{conditionsLine(conditions)}</p>}
     {error && <p className="error-text">{error}</p>}
   </section>;
 }

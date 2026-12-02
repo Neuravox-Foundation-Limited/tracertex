@@ -178,3 +178,29 @@ What goes with it:
 - Three gates from reading the experiment's output: a comma splice made by joining two source sentences, a causal "as" or "since" the source does not have, and a connective dropped into the middle of a sentence.
 
 What would change this decision: a held-out gain at or below zero on the owner's corpus once pairs are built, or a production run that reads no closer to the writer than the exemplar-only runs did.
+
+## D27. The writer's revisions are evidence, and the engine may use them
+
+Decision (2 December 2026): revision pairs are derived in the browser from recorded editing events and from the writer's corrections of TracerText's output, stored per user, and turned by at most one model call per saved session into counted preference statements of the form "prefers X where the text had Y". At most 20 are kept. A statement seen once is dropped unless a post-edit shows it. Typo fixes, pure additions, pure deletions and pasted text are not revisions.
+
+Why: the research question asks whether revision traces help, and until this date no trace had ever left the browser. A finished text shows what a writer ended up with. A revision shows a choice between two ways of putting something, which is the thing style transfer has to reproduce. Corrections of the engine's own output are the most direct evidence of what it gets wrong for this writer.
+
+## D28. A style checklist with quoted evidence replaces the thinking profile, and the second pass revises against it
+
+Decision (2 December 2026): the thinking profile is removed from generation. Its stored data is kept. In its place is a checklist with a fixed schema (sentence openings, clause linking, qualification, connectives used and avoided, paragraph progression, word-level preferences, punctuation, habits to avoid), filled from the writer's written evidence. Every entry must quote at least two instances, and each quotation is checked against the writer's text. An entry that cannot be grounded is dropped and its field stays empty. Speech may fill connectives and word-level preferences only. The second generation pass revises against the checklist and the preference statements, scores its own result on up to five criteria from the schema, fixes the weakest, and reports the scores.
+
+Why: the thinking profile produced generic observations, two of which contradicted each other, and no visible change. The literature the reviewer read points the same way: a profile on its own loses in every comparison, and a fixed schema with quoted evidence used to revise a sample-grounded draft beats sample-only prompting. Checking each quotation against the text is what keeps the schema from filling up with plausible inventions.
+
+Budget: the self-score is part of the revise call, so a section still makes at most four model calls. Estimated cost is about 540 neurons for 1,000 words, against a limit of 550. This is an estimate. It has not been measured on a live model.
+
+## D29. Examples are chosen by register and then at random
+
+Decision (2 December 2026): exemplars and transfer pairs are chosen by the draft's register and then drawn at random with a seed fixed for the request. They are no longer chosen for what a passage is about or for the job its sentences do. This replaces the selection by sentence function in D26. The revise pass shows exemplars by default.
+
+Why: selecting examples by content similarity is reported to lower authorship accuracy sharply, because the model copies content where it should copy style. A seeded draw also makes a run repeatable and lets the three conditions of the test see the same examples.
+
+## D30. One controlled test for the research question
+
+Decision (2 December 2026): the research question is tested by three conditions that differ only in what the revise pass is given (exemplars, plus checklist, plus revision traces), on passages from sources held back whole, with a named seed and three measures of closeness to what the writer wrote. The protocol is in README.md and was written before any result. The criterion for what counts as support is the owner's to state and is recorded there before the first run.
+
+Why: five conditioning methods were tried one after another, each judged by reading one output. That cannot separate the effect of a method from the effect of everything else that changed with it. Holding whole sessions back stops a passage's own session from informing its conversion.

@@ -2,11 +2,11 @@ import type { AppUser, CalibrationTaskType } from "../src/editor/eventTypes";
 import { progressForCompletedTasks } from "../src/auth/onboarding";
 import { D1UserRepository, ensureApplicationUser, getVerifiedIdentity } from "./auth";
 import { AI_FAILURE_MESSAGES, type AiFailureCode, dominantFailure } from "./aiErrors";
-import { heldOutEvaluation } from "./heldOut";
+import { CONDITIONS, DEFAULT_HELD_OUT_SEED, heldOutByCondition, heldOutEvaluation } from "./heldOut";
 import { inferPreferences } from "./preferences";
 import { loadActiveProfile } from "./profileApi";
-import { loadPreferences, revisionStatus, revisionTablesReady, savePreferences, saveRevisionPairs, validateRevisionUpload } from "./revisionStore";
-import { addSample, deleteSample, listSamples, rebuildFingerprint, sessionIdsWithText, withCurrentEvidence } from "./styleEvidence";
+import { loadPreferences, loadRevisionPairs, revisionStatus, revisionTablesReady, savePreferences, saveRevisionPairs, validateRevisionUpload } from "./revisionStore";
+import { addSample, deleteSample, listSamples, loadEligibleSessions, loadSamples, rebuildFingerprint, sessionIdsWithText, withCurrentEvidence } from "./styleEvidence";
 import { STYLE_MODEL, transformWithProfile } from "./styleTransformer";
 import { currentCorpusKey, loadPairs, pairStatus, pairTablesReady, rebuildPairs, saveHeldOut } from "./transferPairStore";
 import type { StyleFingerprint, WriterProfile } from "../src/editor/eventTypes";
@@ -126,6 +126,20 @@ async function saveRevisions(request: Request, env: Env, user: AppUser): Promise
 }
 
 /** The held-out check: numbers only, stored beside the build they describe. */
+/**
+ * The controlled test: whole sessions held out, three conditions, numbers
+ * only. The seed makes a run repeatable.
+ */
+async function runConditionsCheck(request: Request, env: Env, user: AppUser): Promise<Response> {
+  const body = await parseBody(request).catch(() => ({} as Record<string, unknown>));
+  const seed = typeof body.seed === "number" && Number.isFinite(body.seed) ? Math.floor(body.seed) : DEFAULT_HELD_OUT_SEED;
+  const [pairs, sessions, samples, revisionPairs] = await Promise.all([loadPairs(env.DB, user.id), loadEligibleSessions(env.DB, user.id), loadSamples(env.DB, user.id), loadRevisionPairs(env.DB, user.id)]);
+  const report = await heldOutByCondition(env.AI, { pairs, sessions, samples, revisionPairs }, seed);
+  console.log(JSON.stringify({ message: "held-out conditions check", userId: user.id, ...report }));
+  if (report.status === "no_conversions" && Object.keys(report.aiFailures).length) return aiFailureResponse(report.aiFailures, "Nothing was changed.");
+  return json(report);
+}
+
 async function runHeldOutCheck(env: Env, user: AppUser): Promise<Response> {
   const [pairs, fingerprint] = await Promise.all([loadPairs(env.DB, user.id), currentFingerprint(env, user)]);
   const report = await heldOutEvaluation(env.AI, pairs, fingerprint);
@@ -146,7 +160,12 @@ async function transformDraft(request: Request, env: Env, user: AppUser, ctx: Ex
   // Empty until the pairs are built, and empty before migration 0006 is applied. The transform then runs on exemplars alone.
   const pairs = await loadPairs(env.DB, user.id);
   let result; const startedAt = Date.now();
-  try { result = await transformWithProfile(env.AI, draft, profile, fingerprint, { pairs }); }
+  // The condition is for the controlled test. Left out, the engine uses the richest one it has evidence for.
+  const condition = CONDITIONS.find((name) => name === body.condition);
+  if (body.condition !== undefined && !condition) return json({ error: "Condition must be exemplars, checklist or traces." }, 400);
+  const seed = typeof body.seed === "number" && Number.isFinite(body.seed) ? Math.floor(body.seed) : undefined;
+  const preferences = await loadPreferences(env.DB, user.id);
+  try { result = await transformWithProfile(env.AI, draft, profile, fingerprint, { pairs, preferences, ...(condition ? { condition } : {}), ...(seed === undefined ? {} : { seed }) }); }
   catch (error) {
     const code = error instanceof Error && /^[A-Z_]+$/.test(error.message) ? error.message : "GENERATION_FAILED";
     console.error(JSON.stringify({ message: "transformation failed", code, userId: user.id, wallTimeMs: Date.now() - startedAt }));
@@ -158,12 +177,12 @@ async function transformDraft(request: Request, env: Env, user: AppUser, ctx: Ex
   const wallTimeMs = Date.now() - startedAt;
   // Spoken evidence with no thinking profile means the call that builds it failed earlier. The transform has gone ahead
   // without it. One background attempt an hour puts it right once the model answers again.
-  if (result.diagnostics.evidence.thinkingProfile === "missing" && Date.now() - (lastThinkingRetry.get(user.id) ?? 0) > THINKING_RETRY_MS) {
+  if (result.diagnostics.evidence.checklist.state === "missing" && Date.now() - (lastThinkingRetry.get(user.id) ?? 0) > THINKING_RETRY_MS) {
     lastThinkingRetry.set(user.id, Date.now());
     ctx.waitUntil(rebuildFingerprint(env.DB, env.AI, user).catch(() => undefined));
   }
   console.log(JSON.stringify({ message: "transformation diagnostics", userId: user.id, wallTimeMs, ...result.diagnostics }));
-  return json({ transformed: result.transformed, provider: "Cloudflare Workers AI", model: STYLE_MODEL, profileVersion: profile.version, profileConfidence: profile.confidence.overall, candidateScores: result.scores.map((score) => ({ meaning: score.meaning, style: score.style, fluency: score.fluency, movement: score.movement, total: score.total, valid: score.valid, warnings: score.warnings })), movement: result.diagnostics.movement, register: result.diagnostics.register, passive: result.diagnostics.passive, evidence: result.diagnostics.evidence, oneVoice: result.diagnostics.oneVoice, sections: result.sections, closeToSource: result.closeToSource, modelCalls: result.diagnostics.modelCalls, neurons: result.diagnostics.neurons, aiFailures: result.diagnostics.aiFailures, wallTimeMs, fingerprintVersion: fingerprint?.version, wordCounts: { source: words(draft), output: words(result.transformed) } });
+  return json({ transformed: result.transformed, provider: "Cloudflare Workers AI", model: STYLE_MODEL, profileVersion: profile.version, profileConfidence: profile.confidence.overall, candidateScores: result.scores.map((score) => ({ meaning: score.meaning, style: score.style, fluency: score.fluency, movement: score.movement, total: score.total, valid: score.valid, warnings: score.warnings })), movement: result.diagnostics.movement, register: result.diagnostics.register, condition: result.diagnostics.condition, passive: result.diagnostics.passive, evidence: result.diagnostics.evidence, oneVoice: result.diagnostics.oneVoice, sections: result.sections, closeToSource: result.closeToSource, modelCalls: result.diagnostics.modelCalls, neurons: result.diagnostics.neurons, aiFailures: result.diagnostics.aiFailures, wallTimeMs, fingerprintVersion: fingerprint?.version, wordCounts: { source: words(draft), output: words(result.transformed) } });
 }
 
 async function activeProfile(env: Env, user: AppUser): Promise<Response> {
@@ -227,6 +246,7 @@ export default {
         if (url.pathname === "/api/transfer-pairs" && request.method === "GET") return json(await pairStatus(env.DB, user.id, await currentCorpusKey(env.DB, user.id)));
         if (url.pathname === "/api/transfer-pairs/rebuild" && request.method === "POST") return await rebuildStylePairs(request, env, user);
         if (url.pathname === "/api/evaluation/held-out" && request.method === "POST") return await runHeldOutCheck(env, user);
+        if (url.pathname === "/api/evaluation/conditions" && request.method === "POST") return await runConditionsCheck(request, env, user);
         if (url.pathname === "/api/transform" && request.method === "POST") return await transformDraft(request, env, user, ctx);
         return json({ error: "Not found" }, 404);
       }

@@ -1,8 +1,12 @@
-import type { StyleFingerprint, TransferPair } from "../src/editor/eventTypes";
+import type { RevisionPair, StyleFingerprint, StylePreference, TransferPair, WritingSample, WritingSession } from "../src/editor/eventTypes";
 import { classifyAiError, logAiFailure, type AiFailureCode } from "./aiErrors";
+import { seededShuffle, seedOf } from "../src/profile/styleFingerprint";
+import { inferPreferences } from "./preferences";
+import { checklistBlock, currentChecklist } from "./styleChecklist";
 import { movementTokens } from "./styleMovement";
+import { preferencesBlock } from "./stylePrompts";
 import { PAIR_MODEL, selectPairs, transferPairBlock } from "./transferPairs";
-import { deterministicStyleScorer } from "./styleTransformer";
+import { type Condition, deterministicStyleScorer } from "./styleTransformer";
 
 /**
  * The held-out check, which is the measure for the research question. About a
@@ -76,7 +80,7 @@ export async function heldOutEvaluation(ai: Ai, pairs: TransferPair[], fingerpri
   if (train.length + held.length < MIN_PAIRS_FOR_HELD_OUT || !held.length) return { ...report, status: "too_few_pairs" };
   let stop = false;
   const results = await Promise.all(held.map(async (pair) => {
-    const shown = selectPairs(pair.neutral, train, pair.register === "formal" ? "formal" : "conversational");
+    const shown = selectPairs(train, pair.register === "formal" ? "formal" : "conversational", seedOf(pair.id));
     if (stop || !shown.length) return undefined;
     report.modelCalls += 1;
     try {
@@ -106,4 +110,130 @@ export async function heldOutEvaluation(ai: Ai, pairs: TransferPair[], fingerpri
     report.rhythmConverted = mean(await Promise.all(done.map(({ pair, converted: text }) => score(text, pair))));
   }
   return report;
+}
+
+// ── Held-out check v2: three conditions, held out by session ────────────────
+
+export const CONDITIONS: Condition[] = ["exemplars", "checklist", "traces"];
+export const DEFAULT_HELD_OUT_SEED = 20261202;
+export const HELD_OUT_SHARE = .2;
+const MAX_HELD_PASSAGES = 12;
+const EXAMPLE_WORDS = 600;
+
+const FUNCTION_WORDS = "a about after all also although an and any are as at be because been before but by can could do does each even for from had has have how however if in into is it its may might more most must no nor not of on only or other our over shall should since so some such than that the their then there therefore these they this those though through thus to under until was we were what when where which while who will with would yet".split(" ");
+
+/** Shared character n-grams, as the F1 of the two texts' 4-gram multisets. It rewards shared spelling and phrasing habits and is less tied to topic words than word overlap. */
+export function charNgramOverlap(a: string, b: string, size = 4): number {
+  const grams = (text: string) => { const flat = text.toLowerCase().replace(/\s+/g, " ").trim(); const counts = new Map<string, number>(); for (let index = 0; index + size <= flat.length; index += 1) { const gram = flat.slice(index, index + size); counts.set(gram, (counts.get(gram) ?? 0) + 1); } return counts; };
+  const left = grams(a); const right = grams(b);
+  const total = (counts: Map<string, number>) => [...counts.values()].reduce((sum, value) => sum + value, 0);
+  if (!left.size || !right.size) return 0;
+  let shared = 0; for (const [gram, count] of left) shared += Math.min(count, right.get(gram) ?? 0);
+  const precision = shared / total(left); const recall = shared / total(right);
+  return precision + recall ? (2 * precision * recall) / (precision + recall) : 0;
+}
+
+/** How alike two texts are in their use of function words, from 0 to 1: the cosine of their function-word rates. Function words carry style and almost no topic. */
+export function functionWordSimilarity(a: string, b: string): number {
+  const profile = (text: string) => { const tokens = movementTokens(text); return FUNCTION_WORDS.map((word) => tokens.filter((token) => token === word).length / Math.max(1, tokens.length)); };
+  const left = profile(a); const right = profile(b);
+  const dot = left.reduce((sum, value, index) => sum + value * right[index]!, 0); const norm = (vector: number[]) => Math.sqrt(vector.reduce((sum, value) => sum + value * value, 0));
+  return norm(left) && norm(right) ? dot / (norm(left) * norm(right)) : 0;
+}
+
+export const MEASURES = ["wordOverlap", "charNgram", "functionWords"] as const;
+export type Measure = typeof MEASURES[number];
+const measure: Record<Measure, (a: string, b: string) => number> = { wordOverlap: tokenOverlap, charNgram: charNgramOverlap, functionWords: functionWordSimilarity };
+
+/** Which sources are held back: about a fifth of them, whole, chosen by seed. At least one, and at least one is always left to learn from. */
+export function splitBySession(pairs: TransferPair[], seed: number): { train: TransferPair[]; held: TransferPair[]; sources: number; heldSources: string[] } {
+  const written = pairs.filter((pair) => pair.kind !== "spoken").sort((a, b) => a.id.localeCompare(b.id));
+  const sources = [...new Set(written.map((pair) => pair.sourceId))].sort();
+  if (sources.length < 2) return { train: written, held: [], sources: sources.length, heldSources: [] };
+  const heldSources = seededShuffle(sources, seed).slice(0, Math.min(sources.length - 1, Math.max(1, Math.round(sources.length * HELD_OUT_SHARE))));
+  return { train: written.filter((pair) => !heldSources.includes(pair.sourceId)), held: seededShuffle(written.filter((pair) => heldSources.includes(pair.sourceId)), seed).slice(0, MAX_HELD_PASSAGES), sources: sources.length, heldSources };
+}
+
+export function buildConditionPrompt(examples: string[], generic: string, blocks: { checklist?: string; preferences?: string }): string {
+  return `CONVERT ONE PASSAGE
+
+Rewrite the generic passage below the way this writer would write it.
+
+GENUINE WRITING BY THIS WRITER (evidence of how they build and connect sentences. Never borrow its facts or topics.)
+${examples.map((text, index) => `Example ${index + 1}:\n<example>${text}</example>`).join("\n\n")}
+${blocks.checklist ? `\n${blocks.checklist}\n` : ""}${blocks.preferences ? `\n${blocks.preferences}\n` : ""}
+RULES
+- Keep every fact, name, number and claim exactly. Add nothing and leave nothing out.
+- Keep the register and about the same length.
+- Return only the converted passage as plain text.
+
+<generic>
+${generic}
+</generic>`;
+}
+
+export interface ConditionScore { converted: number; wordOverlap: number; charNgram: number; functionWords: number; /** Passages whose converted text is closer to the writer's own than the generic rendering was, by each measure. */ closer: Record<Measure, number> }
+export interface ConditionsReport {
+  status: "completed" | "too_few_sources" | "no_conversions";
+  seed: number; sources: number; heldSources: number; passages: number; trainPairs: number;
+  /** Closeness of the untouched generic rendering to the writer's own passage. The floor every condition is compared with. */
+  generic: Record<Measure, number>;
+  conditions: Partial<Record<Condition, ConditionScore>>;
+  /** What the checklist and traces conditions were given, built from the sessions that were not held out. */
+  checklistEntries: number; preferences: number; revisionPairs: number;
+  modelCalls: number; neurons: number; aiFailures: Partial<Record<AiFailureCode, number>>;
+}
+
+export interface ConditionsInput { pairs: TransferPair[]; sessions: WritingSession[]; samples: WritingSample[]; revisionPairs: RevisionPair[] }
+
+/**
+ * The controlled test. Whole sessions are held back, so nothing learned from
+ * a held-out passage's own session can leak into its conversion: the
+ * checklist and the preferences are built again from the remaining sessions
+ * only. Each held-out passage's generic rendering is then converted once per
+ * condition, and each result is compared with what the writer wrote.
+ * Numbers only: no passage, quotation or statement is returned or logged.
+ */
+export async function heldOutByCondition(ai: Ai, input: ConditionsInput, seed = DEFAULT_HELD_OUT_SEED, model = PAIR_MODEL): Promise<ConditionsReport> {
+  const { train, held, sources, heldSources } = splitBySession(input.pairs, seed);
+  const report: ConditionsReport = { status: "completed", seed, sources, heldSources: heldSources.length, passages: held.length, trainPairs: train.length, generic: { wordOverlap: 0, charNgram: 0, functionWords: 0 }, conditions: {}, checklistEntries: 0, preferences: 0, revisionPairs: 0, modelCalls: 0, neurons: 0, aiFailures: {} };
+  if (!held.length || train.length < 4) return { ...report, status: "too_few_sources" };
+  const outside = <T extends { id: string }>(items: T[]) => items.filter((item) => !heldSources.includes(item.id));
+  const counting = { run: async (name: string, options: unknown) => { report.modelCalls += 1; const result = await (ai as unknown as { run(model: string, options: unknown): Promise<unknown> }).run(name, options); const neurons = (result as { usage?: { neurons?: unknown } } | undefined)?.usage?.neurons; if (typeof neurons === "number" && Number.isFinite(neurons)) report.neurons += neurons; return result; } } as unknown as Ai;
+  // The checklist and the preferences see only the sessions that were not held out.
+  const checklist = (await currentChecklist(counting, outside(input.sessions), outside(input.samples), undefined)).checklist;
+  const trainRevisions = input.revisionPairs.filter((pair) => !heldSources.includes(pair.sessionId));
+  const preferences: StylePreference[] = trainRevisions.length ? (await inferPreferences(counting, trainRevisions, [], trainRevisions.some((pair) => pair.kind === "post_edit"))).preferences : [];
+  report.checklistEntries = checklist?.entries.length ?? 0; report.preferences = preferences.length; report.revisionPairs = trainRevisions.length;
+  const blocks: Record<Condition, { checklist?: string; preferences?: string }> = { exemplars: {}, checklist: { checklist: checklistBlock(checklist) }, traces: { checklist: checklistBlock(checklist), preferences: preferencesBlock(preferences) } };
+  let stop = false;
+  const convert = async (pair: TransferPair, condition: Condition): Promise<string | undefined> => {
+    if (stop) return undefined;
+    // The same examples for all three conditions: the writer's own passages in the register, drawn at random by seed.
+    const examples: string[] = []; let words = 0;
+    for (const example of seededShuffle(train.filter((item) => item.register === pair.register).concat(train.filter((item) => item.register !== pair.register)), seedOf(`${seed}:${pair.id}`))) { if (examples.length >= 4 && words + example.originalWords > EXAMPLE_WORDS) continue; examples.push(example.original); words += example.originalWords; }
+    try {
+      const result = await counting.run(model, { messages: [{ role: "system", content: CONVERSION_SYSTEM }, { role: "user", content: buildConditionPrompt(examples, pair.neutral, blocks[condition]) }], chat_template_kwargs: { enable_thinking: false }, max_tokens: Math.max(200, pair.originalWords * 3), temperature: .3 } as never);
+      return replyText(result).replace(/^<(?:example|generic)>\s*|\s*<\/(?:example|generic)>$/g, "") || undefined;
+    } catch (error) {
+      const failure = classifyAiError(error); report.aiFailures[failure.code] = (report.aiFailures[failure.code] ?? 0) + 1; logAiFailure("held_out_conditions", failure);
+      if (failure.code === "AI_QUOTA_EXHAUSTED" || failure.code === "AI_MODEL_UNAVAILABLE") stop = true;
+      return undefined;
+    }
+  };
+  const baseline = held.map((pair) => Object.fromEntries(MEASURES.map((name) => [name, measure[name](pair.neutral, pair.original)])) as Record<Measure, number>);
+  for (const name of MEASURES) report.generic[name] = mean(baseline.map((row) => row[name]));
+  for (const condition of CONDITIONS) {
+    const outputs = await Promise.all(held.map((pair) => convert(pair, condition)));
+    const done = outputs.flatMap((text, index) => text ? [{ text, index }] : []);
+    if (!done.length) continue;
+    const score: ConditionScore = { converted: done.length, wordOverlap: 0, charNgram: 0, functionWords: 0, closer: { wordOverlap: 0, charNgram: 0, functionWords: 0 } };
+    for (const name of MEASURES) {
+      const values = done.map(({ text, index }) => measure[name](text, held[index]!.original));
+      score[name] = mean(values); score.closer[name] = values.filter((value, position) => value > baseline[done[position]!.index]![name] + 1e-9).length;
+    }
+    report.conditions[condition] = score;
+  }
+  report.neurons = Number(report.neurons.toFixed(3));
+  return Object.keys(report.conditions).length ? report : { ...report, status: "no_conversions" };
 }

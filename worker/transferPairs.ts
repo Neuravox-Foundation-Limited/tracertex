@@ -1,7 +1,7 @@
 import type { EvidenceKind, EvidenceRegister, SentenceFunction, TransferPair, WritingSample, WritingSession } from "../src/editor/eventTypes";
 import { runningProse } from "../src/profile/prose";
 import { rhythmSentences } from "../src/profile/rhythm";
-import { registerOfTask } from "../src/profile/styleFingerprint";
+import { registerOfTask, seededShuffle } from "../src/profile/styleFingerprint";
 import { cleanTranscript } from "../src/profile/transcript";
 import { compareProtectedFacts } from "../src/validation/compareProtectedFacts";
 import { classifyAiError, logAiFailure, type AiFailureCode } from "./aiErrors";
@@ -222,34 +222,35 @@ export async function buildTransferPairs(ai: Ai, passages: Passage[], samples: W
   return report;
 }
 
-/** Pairs shown for one section. */
-export const PAIRS_PER_SECTION = 5;
 export const MIN_PAIRS_TO_SHOW = 4;
 const pairRegisterFor = (register: SourceRegister): EvidenceRegister | undefined => register === "formal" ? "formal" : register === "conversational" ? "informal" : undefined;
 
 /** Pairs that may be shown as examples of sentence construction for a draft in this register. Speech never is, except for a conversational draft. */
 export const showablePairs = (pairs: TransferPair[], register: SourceRegister): TransferPair[] => pairs.filter((pair) => pair.kind !== "spoken" || register === "conversational");
 
+/** Words of pair text, both sides counted, shown for one section. */
+export const PAIR_WORD_BUDGET = 600;
+
 /**
- * Four to six pairs for a section: in the draft's register first, natural
- * pairs before generated ones, and matched to the kinds of sentence the
- * section is made of. One pair from each source before a second from any.
+ * Pairs for one request: the draft's register, then a seeded random draw, and
+ * as many as fit the word budget. Natural pairs are kept ahead of generated
+ * ones. Pairs are not chosen for resembling the passage in content or in the
+ * job its sentences do, because choosing examples by similarity is known to
+ * hurt imitation. Fewer than four usable pairs means none are shown.
  */
-export function selectPairs(section: string, pairs: TransferPair[], register: SourceRegister, limit = PAIRS_PER_SECTION): TransferPair[] {
+export function selectPairs(pairs: TransferPair[], register: SourceRegister, seed: number, budgetWords = PAIR_WORD_BUDGET): TransferPair[] {
   const wanted = pairRegisterFor(register); const usable = showablePairs(pairs, register);
   const inRegister = usable.filter((pair) => !wanted || pair.register === wanted);
   // Other written pairs fill in only when the draft's own register cannot supply enough.
   const pool = inRegister.length >= MIN_PAIRS_TO_SHOW ? inRegister : [...inRegister, ...usable.filter((pair) => !inRegister.includes(pair) && pair.kind !== "spoken")];
   if (pool.length < MIN_PAIRS_TO_SHOW) return [];
-  const counts = functionCounts(section); const total = Math.max(1, Object.values(counts).reduce((sum, value) => sum + value, 0));
-  const wantedFunctions = FUNCTION_ORDER.filter((name) => counts[name] > 0).sort((a, b) => counts[b] - counts[a]);
-  const selected: TransferPair[] = []; const perSource = new Map<string, number>();
-  const take = (candidates: TransferPair[], slots: number) => {
-    const ranked = [...candidates].sort((a, b) => (a.origin === "natural" ? 0 : 1) - (b.origin === "natural" ? 0 : 1) || (perSource.get(a.sourceId) ?? 0) - (perSource.get(b.sourceId) ?? 0) || a.id.localeCompare(b.id));
-    for (const pair of ranked) { if (slots <= 0 || selected.length >= limit) break; if (selected.includes(pair)) continue; selected.push(pair); perSource.set(pair.sourceId, (perSource.get(pair.sourceId) ?? 0) + 1); slots -= 1; }
-  };
-  for (const name of wantedFunctions) take(pool.filter((pair) => pair.sentenceFunction === name), Math.max(1, Math.round(limit * counts[name] / total)));
-  take(pool, limit - selected.length);
+  const drawn = seededShuffle([...pool].sort((a, b) => a.id.localeCompare(b.id)), seed).sort((a, b) => (a.origin === "natural" ? 0 : 1) - (b.origin === "natural" ? 0 : 1));
+  const selected: TransferPair[] = []; let total = 0;
+  for (const pair of drawn) {
+    const size = pair.neutralWords + pair.originalWords;
+    if (selected.length >= MIN_PAIRS_TO_SHOW && total + size > budgetWords) continue;
+    selected.push(pair); total += size;
+  }
   return selected;
 }
 
