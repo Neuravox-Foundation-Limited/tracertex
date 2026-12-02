@@ -204,3 +204,17 @@ Why: selecting examples by content similarity is reported to lower authorship ac
 Decision (2 December 2026): the research question is tested by three conditions that differ only in what the revise pass is given (exemplars, plus checklist, plus revision traces), on passages from sources held back whole, with a named seed and three measures of closeness to what the writer wrote. The protocol is in README.md and was written before any result. The criterion for what counts as support is the owner's to state and is recorded there before the first run.
 
 Why: five conditioning methods were tried one after another, each judged by reading one output. That cannot separate the effect of a method from the effect of everything else that changed with it. Holding whole sessions back stops a passage's own session from informing its conversion.
+
+## D31. The condition and seed parameters are open to any signed-in user, for now
+
+Decision (2 December 2026, the owner's): `condition` and `seed` on `/api/transform` and the seed of the three-condition check are accepted from any signed-in user. They must be restricted to the owner before any second user is admitted.
+
+Why: the application has one user, behind Cloudflare Access, and no owner flag exists in the schema. Adding one now would serve neither the product nor the research question. With a second user the parameters would let that user run an experiment on their own documents without knowing it mattered, and would spend the shared model allowance.
+
+## D32. The criterion for the controlled test is fixed before any result
+
+Decision (2 December 2026, the owner's): support for the research question means that traces beats checklist on held-out closeness in a majority of held-out passages, on at least two of the three measures, across two seeds. Anything else is a negative result, a tie included. The secondary comparison, checklist against exemplars, is judged by the same rule. The seeds are 20261202 and 20261203. Measures, thresholds and seeds do not change after a result has been seen, and any later change is recorded as a dated deviation.
+
+Reading of "across two seeds" applied in code: the comparison must be won under each seed separately. Results are not pooled across seeds. This is the stricter reading. All three conditions show the same exemplars. Transfer pairs stay selectable, are off by default and are not part of this test.
+
+Why: a rule chosen after the numbers are in can always be made to fit them. Passage-level wins on two of three measures keep one topic-heavy passage or one measure from deciding the outcome. Two seeds keep one lucky split from deciding it.

@@ -24,7 +24,7 @@ Where this project stood on that date: faithfulness works (no fact failures, the
 
 ## Protocol for the controlled test
 
-Written on 2 December 2026, before any result from this test exists. No result is to be recorded until the last item below is filled in.
+Written on 2 December 2026, before any result from this test exists. The criterion at the end was stated by the owner the same day, also before any result.
 
 Conditions. Each is a value of the `condition` parameter of `/api/transform` and of the three-condition check. They differ only in what the revise pass is given.
 - `exemplars`: the writer's exemplars and measured rhythm. The baseline.
@@ -37,7 +37,7 @@ The check (`POST /api/evaluation/conditions`, or "Run three-condition check" on 
 - About 20% of the writer's sources (sessions and written samples) are held back whole, chosen by seed. At least one is held back and at least one is kept.
 - The checklist and the preference statements are rebuilt from the remaining sources only, so nothing from a held-out source reaches its own conversion.
 - The generic rendering of each held-out passage is converted once under each condition, in a single call without the gates and judges.
-- Seed: 20261202 by default. A run names its seed, and the same seed holds back the same sources.
+- Seeds: 20261202 and 20261203, fixed on 2 December 2026. The same seed holds back the same sources. "Run three-condition check" runs both, one after the other.
 
 Measures. Each compares a text with the passage the writer actually wrote, from 0 to 1.
 - Word overlap: the F1 of the two texts' word multisets.
@@ -46,7 +46,22 @@ Measures. Each compares a text with the passage the writer actually wrote, from 
 
 Reported for each condition: the mean of each measure over the held-out passages, the number of passages that moved closer than their generic rendering on each measure, and the number of passages. The generic rendering's own closeness is reported as the floor.
 
-What counts as support for the research question: not yet stated. The owner's instruction was cut off at this point. It is to be written here, in the owner's words, before the check is run on the owner's corpus.
+Reported for each comparison: on how many held-out passages the first condition came closer to the writer's own text than the second, by each measure, over the passages both conditions converted.
+
+What counts as support for the research question, in the owner's words (2 December 2026): "traces beats checklist on held-out closeness in a majority of held-out passages, on at least two of the three measures, across two seeds".
+
+What counts as a negative result, in the owner's words: "anything else, including a tie".
+
+Secondary comparison: checklist against exemplars, by the same rule.
+
+How the rule is applied (`src/profile/protocol.ts`):
+- A passage is won when the first condition's closeness is higher than the second's on that measure. Equal closeness is a tie and is not a win.
+- A majority is more than half of the passages both conditions converted. Exactly half is not a majority.
+- A run is won when at least two of the three measures each show a majority.
+- Support needs the run won under both seeds. One seed won and one lost is a negative result.
+- A seed that did not run, or did not complete, leaves the outcome undecided. It is run again under the same seed. It is not read as support or as a negative result.
+
+Measures, thresholds and seeds are not changed after a result has been seen. Any later change is recorded in LOG.md as a dated deviation, with the reason.
 
 ## The system in one page
 

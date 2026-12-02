@@ -1,6 +1,7 @@
 import type { RevisionPair, StyleFingerprint, StylePreference, TransferPair, WritingSample, WritingSession } from "../src/editor/eventTypes";
 import { classifyAiError, logAiFailure, type AiFailureCode } from "./aiErrors";
 import { seededShuffle, seedOf } from "../src/profile/styleFingerprint";
+import { PROTOCOL_SEEDS, type HeadToHead } from "../src/profile/protocol";
 import { inferPreferences } from "./preferences";
 import { checklistBlock, currentChecklist } from "./styleChecklist";
 import { movementTokens } from "./styleMovement";
@@ -115,7 +116,7 @@ export async function heldOutEvaluation(ai: Ai, pairs: TransferPair[], fingerpri
 // ── Held-out check v2: three conditions, held out by session ────────────────
 
 export const CONDITIONS: Condition[] = ["exemplars", "checklist", "traces"];
-export const DEFAULT_HELD_OUT_SEED = 20261202;
+export const DEFAULT_HELD_OUT_SEED: number = PROTOCOL_SEEDS[0];
 export const HELD_OUT_SHARE = .2;
 const MAX_HELD_PASSAGES = 12;
 const EXAMPLE_WORDS = 600;
@@ -179,6 +180,8 @@ export interface ConditionsReport {
   /** Closeness of the untouched generic rendering to the writer's own passage. The floor every condition is compared with. */
   generic: Record<Measure, number>;
   conditions: Partial<Record<Condition, ConditionScore>>;
+  /** The two comparisons the protocol decides on, passage by passage, over the passages both conditions converted. */
+  comparisons: { tracesOverChecklist?: HeadToHead; checklistOverExemplars?: HeadToHead };
   /** What the checklist and traces conditions were given, built from the sessions that were not held out. */
   checklistEntries: number; preferences: number; revisionPairs: number;
   modelCalls: number; neurons: number; aiFailures: Partial<Record<AiFailureCode, number>>;
@@ -196,7 +199,7 @@ export interface ConditionsInput { pairs: TransferPair[]; sessions: WritingSessi
  */
 export async function heldOutByCondition(ai: Ai, input: ConditionsInput, seed = DEFAULT_HELD_OUT_SEED, model = PAIR_MODEL): Promise<ConditionsReport> {
   const { train, held, sources, heldSources } = splitBySession(input.pairs, seed);
-  const report: ConditionsReport = { status: "completed", seed, sources, heldSources: heldSources.length, passages: held.length, trainPairs: train.length, generic: { wordOverlap: 0, charNgram: 0, functionWords: 0 }, conditions: {}, checklistEntries: 0, preferences: 0, revisionPairs: 0, modelCalls: 0, neurons: 0, aiFailures: {} };
+  const report: ConditionsReport = { status: "completed", seed, sources, heldSources: heldSources.length, passages: held.length, trainPairs: train.length, generic: { wordOverlap: 0, charNgram: 0, functionWords: 0 }, conditions: {}, comparisons: {}, checklistEntries: 0, preferences: 0, revisionPairs: 0, modelCalls: 0, neurons: 0, aiFailures: {} };
   if (!held.length || train.length < 4) return { ...report, status: "too_few_sources" };
   const outside = <T extends { id: string }>(items: T[]) => items.filter((item) => !heldSources.includes(item.id));
   const counting = { run: async (name: string, options: unknown) => { report.modelCalls += 1; const result = await (ai as unknown as { run(model: string, options: unknown): Promise<unknown> }).run(name, options); const neurons = (result as { usage?: { neurons?: unknown } } | undefined)?.usage?.neurons; if (typeof neurons === "number" && Number.isFinite(neurons)) report.neurons += neurons; return result; } } as unknown as Ai;
@@ -223,8 +226,10 @@ export async function heldOutByCondition(ai: Ai, input: ConditionsInput, seed = 
   };
   const baseline = held.map((pair) => Object.fromEntries(MEASURES.map((name) => [name, measure[name](pair.neutral, pair.original)])) as Record<Measure, number>);
   for (const name of MEASURES) report.generic[name] = mean(baseline.map((row) => row[name]));
+  const closeness: Partial<Record<Condition, Array<Record<Measure, number> | undefined>>> = {};
   for (const condition of CONDITIONS) {
     const outputs = await Promise.all(held.map((pair) => convert(pair, condition)));
+    closeness[condition] = outputs.map((text, index) => text ? Object.fromEntries(MEASURES.map((name) => [name, measure[name](text, held[index]!.original)])) as Record<Measure, number> : undefined);
     const done = outputs.flatMap((text, index) => text ? [{ text, index }] : []);
     if (!done.length) continue;
     const score: ConditionScore = { converted: done.length, wordOverlap: 0, charNgram: 0, functionWords: 0, closer: { wordOverlap: 0, charNgram: 0, functionWords: 0 } };
@@ -234,6 +239,13 @@ export async function heldOutByCondition(ai: Ai, input: ConditionsInput, seed = 
     }
     report.conditions[condition] = score;
   }
+  const headToHead = (first: Condition, second: Condition): HeadToHead | undefined => {
+    const rows = held.flatMap((_, index) => { const a = closeness[first]?.[index]; const b = closeness[second]?.[index]; return a && b ? [{ a, b }] : []; });
+    if (!rows.length) return undefined;
+    return { passages: rows.length, wins: Object.fromEntries(MEASURES.map((name) => [name, rows.filter(({ a, b }) => a[name] > b[name] + 1e-9).length])) as Record<Measure, number> };
+  };
+  const tracesOverChecklist = headToHead("traces", "checklist"); const checklistOverExemplars = headToHead("checklist", "exemplars");
+  report.comparisons = { ...(tracesOverChecklist ? { tracesOverChecklist } : {}), ...(checklistOverExemplars ? { checklistOverExemplars } : {}) };
   report.neurons = Number(report.neurons.toFixed(3));
   return Object.keys(report.conditions).length ? report : { ...report, status: "no_conversions" };
 }

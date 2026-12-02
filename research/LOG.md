@@ -382,3 +382,34 @@ Entries up to and including the first real-document run were reconstructed on 1 
 - Metrics: 367 tests passing (345 before), all on the stand-in model. No result of the controlled test is recorded, because the criterion for support is not yet stated. Neurons used: 0.
 - Not done, because the owner's instruction was cut off part way through Part C item 3: the criterion for support in the protocol, and Part D, the readability question that Part B refers to.
 - Outcome: built and waiting on the rest of the instruction.
+
+## 2026-12-02 · Checklist and conditions release deployed
+
+- Commit: bd9a7e1. Worker version: eab788b8-ca14-424c-9a2b-838e0a144fe3.
+- Change: none beyond the commit.
+- Metrics: the build check passed. Signed out, `/api/health` answers 302 to the Access login. The day's neuron total stood at 5,444 before and after. Neurons used: 0.
+- Outcome: deployed.
+
+## 2026-12-02 · Migration 0007 applied to production
+
+- Commit: none. Authorised by the owner in writing on this date.
+- Change: `npx wrangler d1 migrations apply tracertext --remote` ran 0007_revision_pairs.sql. Four statements, all creating new objects: the tables `revision_pairs` and `style_preferences`, and one index.
+- Metrics:
+  - Both new tables exist and hold 0 rows.
+  - Row counts after: users 1, sessions 10, session_metrics 10, writer_profiles 6, writer_profiles_legacy 0, style_fingerprints 6, writing_samples 2, settings 0, transformations 0, transfer_pairs 28, transfer_pair_builds 1.
+  - The query meant to capture row counts before the migration failed, so there is no before-count from this step. Against the counts logged after migration 0006, every table agrees except `style_fingerprints`, which went from 5 to 6. A new fingerprint version is written when the application rebuilds the fingerprint, which the release deployed earlier today does on first use. The migration contains no statement that touches an existing table.
+  - Model calls: 0. Neurons used: 0.
+- Outcome: applied. Revision pairs are now stored when a session completes and when the writer saves edits to an output.
+
+## 2026-12-02 · Criterion for the controlled test fixed, and the counts it needs
+
+- Commit: this commit (parent bd9a7e1).
+- Change:
+  - The owner's criterion for support, the negative result and the secondary comparison are written into the protocol in README.md, with the two seeds 20261202 and 20261203. Decisions D31 and D32.
+  - The three-condition check now reports each comparison passage by passage: on how many held-out passages traces came closer than checklist, and checklist closer than exemplars, by each measure. The earlier report gave only each condition against the generic rendering, which cannot decide a majority of passages between two conditions.
+  - The rule is one function with fixed seeds and thresholds (`src/profile/protocol.ts`). The Profile page runs both seeds and shows the counts and the outcome.
+  - No change to generation, gates or judges.
+- Hypothesis: as in the protocol. Not tested here.
+- Metrics: 374 tests passing (367 before), all on the stand-in model. No run of the check has been made on any real corpus. Neurons used: 0.
+- Not done: Part D. The owner's second message was also cut off, in Part D item 1, after "which let clumsy clause-joining". No readability check is built.
+- Outcome: the test is ready for the owner's reviewer to run once.

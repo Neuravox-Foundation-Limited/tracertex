@@ -263,6 +263,9 @@ describe("held-out check with three conditions", () => {
     expect(report.conditions.exemplars!.wordOverlap).toBe(report.generic.wordOverlap);
     expect(report.conditions.checklist!.closer.charNgram).toBe(0);
     expect(report.conditions.traces).toMatchObject({ converted: 3, wordOverlap: 1, charNgram: 1, closer: { wordOverlap: 3, charNgram: 3 } });
+    // The protocol decides passage by passage. Identical outputs are a tie, and a tie is not a win.
+    expect(report.comparisons.tracesOverChecklist).toMatchObject({ passages: 3, wins: { wordOverlap: 3, charNgram: 3 } });
+    expect(report.comparisons.checklistOverExemplars).toEqual({ passages: 3, wins: { wordOverlap: 0, charNgram: 0, functionWords: 0 } });
     // Nothing from the held-out session reaches any prompt except its own generic rendering.
     for (const prompt of seen) { expect(prompt).not.toContain(`Statement ${held} `); expect(prompt).not.toContain(`utilise the ${held} plan`); }
     expect(JSON.stringify(report)).not.toMatch(/harbour|utilise|library/);

@@ -1,3 +1,5 @@
+import { PROTOCOL_SEEDS, protocolVerdict, type HeadToHead } from "./protocol";
+
 export interface PairCounts { total: number; formal: number; informal: number; spoken: number; natural: number }
 export interface HeldOut { status: string; heldOut: number; converted: number; overlapGeneric: number; overlapConverted: number; improved: number }
 export interface PairStatus { built: boolean; counts: PairCounts; builtAt?: string; stale: boolean; heldOut?: HeldOut }
@@ -22,7 +24,7 @@ export function heldOutLine(report: HeldOut | undefined): string {
 }
 
 export interface ConditionScore { converted: number; charNgram: number; closer: { wordOverlap: number; charNgram: number; functionWords: number } }
-export interface ConditionsReport { status: string; seed: number; passages: number; heldSources: number; generic: { charNgram: number }; conditions: Partial<Record<"exemplars" | "checklist" | "traces", ConditionScore>> }
+export interface ConditionsReport { status: string; seed: number; passages: number; heldSources: number; generic: { charNgram: number }; conditions: Partial<Record<"exemplars" | "checklist" | "traces", ConditionScore>>; comparisons?: { tracesOverChecklist?: HeadToHead; checklistOverExemplars?: HeadToHead } }
 
 /** The three-condition check in one sentence of numbers: closeness to your own writing by shared character sequences, and how many passages moved closer. */
 export function conditionsLine(report: ConditionsReport | undefined): string {
@@ -31,4 +33,14 @@ export function conditionsLine(report: ConditionsReport | undefined): string {
   if (report.status !== "completed") return "Three-condition check: the model did not answer.";
   const part = (name: "exemplars" | "checklist" | "traces", label: string) => { const score = report.conditions[name]; return score ? `${label} ${score.charNgram.toFixed(2)} (${score.closer.charNgram} of ${score.converted} closer)` : `${label} not run`; };
   return `Three-condition check on ${report.passages} held-out ${report.passages === 1 ? "passage" : "passages"}, seed ${report.seed}: generic ${report.generic.charNgram.toFixed(2)}, ${part("exemplars", "exemplars")}, ${part("checklist", "checklist")}, ${part("traces", "traces")}.`;
+}
+
+const VERDICTS = { support: "supported", negative: "not supported", incomplete: "not decided, a run is missing" } as const;
+const wins = (result: HeadToHead | undefined) => result ? `${result.wins.wordOverlap}, ${result.wins.charNgram} and ${result.wins.functionWords} of ${result.passages}` : "not run";
+
+/** The outcome under the protocol's rule, once both seeds have run. Numbers and the verdict only. */
+export function verdictLine(reports: ConditionsReport[]): string {
+  if (!reports.length) return "";
+  const perSeed = PROTOCOL_SEEDS.map((seed) => { const run = reports.find((report) => report.seed === seed); return `seed ${seed}: traces closer than checklist on ${wins(run?.comparisons?.tracesOverChecklist)} passages, checklist closer than exemplars on ${wins(run?.comparisons?.checklistOverExemplars)}`; }).join(". ");
+  return `Passages won by word overlap, character sequences and function words. ${perSeed}. Traces over checklist: ${VERDICTS[protocolVerdict(reports, "tracesOverChecklist")]}. Checklist over exemplars: ${VERDICTS[protocolVerdict(reports, "checklistOverExemplars")]}.`;
 }
