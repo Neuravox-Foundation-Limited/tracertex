@@ -193,6 +193,26 @@ function voiceTendencies(fingerprint?: StyleFingerprint): string {
   ].join("\n");
 }
 
+/** An observation has to say what this person does where a default writer does something else, and to have been seen this often. */
+export const MIN_OBSERVATION_SUPPORT = 3;
+const CONTRAST = /\bwhere (?:a|the|most) (?:default|typical|generic|neutral|average|other)\b|\b(?:instead of|rather than|unlike a|unlike most|in place of|where others|where most)\b/i;
+export const hasContrast = (observation: string): boolean => CONTRAST.test(observation);
+
+/**
+ * The observations worth sending. Each carries a contrast and at least three
+ * supporting instances, and each aspect keeps only its best supported one, so
+ * two observations can never pull the same habit in opposite directions.
+ */
+export function usableObservations(observations: ThinkingObservation[]): ThinkingObservation[] {
+  const best = new Map<string, ThinkingObservation>();
+  for (const item of observations) {
+    if (item.count < MIN_OBSERVATION_SUPPORT || !hasContrast(item.observation)) continue;
+    const current = best.get(item.aspect);
+    if (!current || item.count > current.count) best.set(item.aspect, item);
+  }
+  return [...best.values()];
+}
+
 const ASPECT_LABELS: Record<ThinkingObservation["aspect"], string> = { opening: "Opening a point", ordering: "Claim and reason", examples: "Examples", emphasis: "Emphasis", commitment: "Committing or qualifying", words: "Plain words", connectives: "Connectives" };
 
 /**
@@ -202,7 +222,7 @@ const ASPECT_LABELS: Record<ThinkingObservation["aspect"], string> = { opening: 
  * has none that survives transcription.
  */
 export function thinkingBrief(fingerprint?: StyleFingerprint): string {
-  const observations = fingerprint?.thinkingProfile?.observations ?? [];
+  const observations = usableObservations(fingerprint?.thinkingProfile?.observations ?? []);
   if (!observations.length) return "";
   return [
     "HOW THIS PERSON MAKES A POINT (observed in their own speech, with the number of times each habit was seen)",
@@ -284,7 +304,7 @@ ${passage}
 </passage>`;
 }
 
-export interface VoicePromptOptions { corrective?: boolean; register?: SourceRegister; includeSource?: boolean; repairs?: string[]; /** No written evidence in this register: sentences keep their boundaries and only expression changes. */ keepBoundaries?: boolean }
+export interface VoicePromptOptions { corrective?: boolean; register?: SourceRegister; includeSource?: boolean; repairs?: string[]; /** No written evidence in this register: sentences keep their boundaries and only expression changes. */ keepBoundaries?: boolean; /** The transfer pair block for this section. When given it replaces the block of exemplars: the model is shown the task done, not just its result. */ pairBlock?: string; /** One line of connectives from the writer's speech. Vocabulary only. */ speechLine?: string }
 
 /**
  * Pass 2. The question is "what in this draft does not read like this
@@ -334,7 +354,9 @@ ${voiceTendencies(fingerprint)}
 
 ${writerProfileToStyleContext(profile)}
 
-${fingerprintContext(fingerprint, source)}
+${options.speechLine ?? ""}
+
+${options.pairBlock ? `${STABLE_VS_INCIDENTAL}\n\n${options.pairBlock}` : fingerprintContext(fingerprint, source)}
 
 ${buildContentLedger(source)}
 

@@ -159,3 +159,22 @@ What result leads to which decision:
 - The larger model changes more and the gates or judges remove the changes: the checks are the limit, and each removed change is examined for whether the check was right.
 
 Result: the second case. See the log entry of the same date. The model stays `@cf/google/gemma-4-26b-a4b-it`.
+
+## D25. The model stays
+
+Decision (2 December 2026): generation and both judges stay on `@cf/google/gemma-4-26b-a4b-it`.
+
+Why: the experiment in D24 put a 120B open-weights model in its place for generation, with everything else fixed and the writer's real evidence. Exact sentence retention was 0.833 and 0.786, against about 0.69 for the current model. The larger model changed less, its edits were clumsier, and it cost about 3.6 times the neurons. Model size is not what limits the output.
+
+## D26. Transfer pairs replace exemplar-only conditioning in the voice pass
+
+Decision (2 December 2026): the voice pass is shown four to six transfer pairs in place of the block of exemplars. A pair is a short passage of the writer's prose beside a flat, generic rendering of the same content. Pairs are built once per corpus by one model call per small batch, filtered deterministically, stored per user, and chosen for each section by register and by what the section's sentences are doing (claim, evidence, recommendation, condition, list item). Speech the writer then edited gives pairs with no model call, and those are used first. Spoken pairs are never shown to a formal or neutral draft: speech contributes one line of connectives. With fewer than four usable pairs the voice pass falls back to exemplars. Every gate, both judges, the coverage check and the one-voice stage are unchanged.
+
+Why: the engine showed the model what the writer's prose looks like and told it at length what it may not do. It never showed the task, which is to take generic prose and put it the way this writer would. An exemplar leaves the model to work out for itself what is distinctive. A pair shows the difference directly. This is the half of the approach in the low-resource authorship transfer literature (style descriptors plus few-shot transfer pairs built from the author's own text) that the engine did not have.
+
+What goes with it:
+- The thinking profile has to earn its place. An observation is kept only if it says what the speaker does where a default writer does something else, with at least three instances, and each aspect keeps one observation, so two cannot contradict each other. Profiles built under the older rules are rebuilt. A profile with nothing left is stored as empty and is not asked for again.
+- A held-out check is the measure for the research question. About a fifth of the writer's passages are held back. Their generic renderings are converted using pairs built from the rest, and the result is compared with what the writer actually wrote, by word overlap and by the rhythm score. A positive gain means conditioning on the writer moved the text toward the writer. It measures pair conditioning alone, without the gates and judges.
+- Three gates from reading the experiment's output: a comma splice made by joining two source sentences, a causal "as" or "since" the source does not have, and a connective dropped into the middle of a sentence.
+
+What would change this decision: a held-out gain at or below zero on the owner's corpus once pairs are built, or a production run that reads no closer to the writer than the exemplar-only runs did.

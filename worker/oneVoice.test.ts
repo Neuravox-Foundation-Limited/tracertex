@@ -24,7 +24,7 @@ const mixedWriter: StyleFingerprint = buildStyleFingerprint(sessions, { ...profi
 const formalWriter: StyleFingerprint = buildStyleFingerprint(sessions, { ...profile, id: "profile" }, undefined, [FORMAL_SAMPLE]);
 /** A writer known only from informal writing. */
 const informalWriter: StyleFingerprint = buildStyleFingerprint(sessions.filter((item) => item.taskType === "personal"), { ...profile, id: "profile" }, undefined, [{ id: "note", register: "informal", kind: "written", text: "I walked to the market before the rain started, and I bought more than I meant to because the stall near the gate had mangoes again. ".repeat(12), createdAt: "2026-02-01" }]);
-const thinkingProfile: ThinkingProfile = { sampleIds: ["talk"], sourceWordCount: 900, createdAt: "2026-02-01", observations: [{ aspect: "opening", observation: "States the conclusion first and gives the reason after it.", count: 7 }, { aspect: "connectives", observation: "Joins reasons with \"so\" and \"which means\".", count: 11 }, { aspect: "words", observation: "Prefers \"use\" to \"utilise\" and \"start\" to \"commence\".", count: 5 }] };
+const thinkingProfile: ThinkingProfile = { sampleIds: ["talk"], sourceWordCount: 900, createdAt: "2026-02-01", observations: [{ aspect: "opening", observation: "States the conclusion first where a default writer builds up to it.", count: 7 }, { aspect: "connectives", observation: "Joins reasons with \"so\" rather than \"therefore\".", count: 11 }, { aspect: "words", observation: "Says \"use\" and \"start\" instead of \"utilise\" and \"commence\".", count: 5 }] };
 
 const formalDraft = "The policy assessment therefore recommends targeted implementation across the programme, and the evidence from the first district supports that recommendation in every respect that the review examined. The framework was agreed with the regional offices before the assessment began, and the findings were shared with each of them at the end of the first quarter.";
 const promptOf = (options: unknown) => (options as { messages: Array<{ content: string }> }).messages[1]!.content;
@@ -188,7 +188,7 @@ describe("spoken evidence and the thinking profile", () => {
   it("gives the voice pass the thinking profile, for emphasis, order, connectives and words only", () => {
     const brief = thinkingBrief(speaker);
     expect(brief).toContain("HOW THIS PERSON MAKES A POINT");
-    expect(brief).toContain("States the conclusion first and gives the reason after it. (seen 7 times)");
+    expect(brief).toContain("States the conclusion first where a default writer builds up to it. (seen 7 times)");
     expect(brief).toContain("They say nothing about sentence length, punctuation or where sentences divide.");
     expect(thinkingBrief(formalWriter)).toBe("");
     expect(buildVoicePrompt(formalDraft, formalDraft, [], profile, speaker)).toContain(brief);
@@ -224,7 +224,7 @@ describe("spoken evidence and the thinking profile", () => {
   it("tells the style judge that speech habits show vocabulary and argument only", () => {
     const withBoth = buildStyleJudgePrompt(["An example of the writer's prose."], "First text.", "Second text.", thinkingProfile.observations);
     expect(withBoth).toContain("<examples>");
-    expect(withBoth).toContain("<speech_habits>\n- opening: States the conclusion first and gives the reason after it. (seen 7 times)");
+    expect(withBoth).toContain("<speech_habits>\n- opening: States the conclusion first where a default writer builds up to it. (seen 7 times)");
     expect(withBoth).toContain("They show nothing about sentence length, punctuation or sentence structure, so do not judge those against them.");
     const speechOnly = buildStyleJudgePrompt([], "First text.", "Second text.", thinkingProfile.observations);
     expect(speechOnly).not.toContain("<examples>");

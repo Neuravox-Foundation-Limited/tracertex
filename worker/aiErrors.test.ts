@@ -115,7 +115,7 @@ describe("a missing thinking profile never blocks a transform", () => {
   });
 
   it("says present when there is a profile and none when there is no spoken evidence", () => {
-    const withProfile: StyleFingerprint = { ...fingerprint, thinkingProfile: { sampleIds: ["talk"], sourceWordCount: 400, createdAt: "2026-12-02", observations: [{ aspect: "opening", observation: "States the conclusion first.", count: 4 }] } };
+    const withProfile: StyleFingerprint = { ...fingerprint, thinkingProfile: { sampleIds: ["talk"], sourceWordCount: 400, createdAt: "2026-12-02", rules: 2, observations: [{ aspect: "opening", observation: "States the conclusion first where a default writer builds up to it.", count: 4 }] } };
     expect(evidenceReport(withProfile, ["A passage."]).thinkingProfile).toBe("present");
     expect(evidenceReport(buildStyleFingerprint(sessions, { ...profile, id: "profile" }), ["A passage."]).thinkingProfile).toBe("none");
     expect(evidenceReport(undefined, ["A passage."]).thinkingProfile).toBe("none");

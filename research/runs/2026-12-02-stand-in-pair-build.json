@@ -1,0 +1,24 @@
+{
+  "label": "stand-in-pair-build",
+  "date": "2026-12-02",
+  "environment": "unit test, stand-in corpus and rule-based stand-in model, no live call",
+  "note": "Shows the builder and filter working. Rejections were induced on purpose. Not evidence about any real model or writer.",
+  "passages": 34,
+  "modelCalls": 6,
+  "kept": 19,
+  "rejected": {
+    "empty": 4,
+    "identical": 7,
+    "facts": 0,
+    "names": 0,
+    "length": 4
+  },
+  "counts": {
+    "total": 19,
+    "formal": 13,
+    "informal": 1,
+    "spoken": 5,
+    "natural": 0
+  },
+  "neurons": 0
+}

@@ -298,3 +298,23 @@ Entries up to and including the first real-document run were reconstructed on 1 
 - Human reading (the engineer, both outputs against the source): the larger model changed less than the current one, and what it changed is no closer to a person's writing. Its main move is to join sentences with a comma or "and", which follows the writer's longer measured sentences in number only. Two of the joins are comma splices, one adds a causal "as" the source does not have, and one puts "moreover" in the middle of a sentence. None of these was caught by a gate. It also merged paragraphs twice and wrote typographic apostrophes where the source has plain ones.
 - Outcome: the design is the limit, and the model is not. A model more than four times the size, at nearly four times the cost and three times the wall time, produced a nearer copy with clumsier edits. The engine tells the model very precisely what it may not do and gives it measurements of sentence length, and it gives it little it can act on about how this writer would put a given point. The model stays as it is.
 - Found along the way, for the next task: the gates do not catch comma splices, a causal "as", or "moreover" used as a mid-sentence joiner, and they do not hold the source's apostrophe style.
+
+## 2026-12-02 · Transfer pairs, a held-out measure, and three gates
+
+- Commit: this commit and the next (parent 9b57ffd). Hashes and Worker version are in the deploy entry that follows.
+- Change:
+  - Transfer pairs: passages of one to three sentences from every style-eligible written source, each paired with a model-written generic rendering. Filter: a pair is dropped when its generic side is missing, nearly identical to the original (85% of the word sequence shared), differs in facts or names, or differs in length by more than a third. Windows of cleaned speech give spoken pairs. Speech the writer then edited gives natural pairs.
+  - The voice pass shows five pairs chosen by register and sentence function in place of exemplars, when at least four usable pairs exist. The construction pass and every gate, judge and check are as they were.
+  - Thinking profile: contrast and three instances required, one observation per aspect, rules versioned so older profiles rebuild.
+  - Gates: created comma splice, introduced causal "as" or "since", connective placed mid-sentence.
+  - Held-out check, as an endpoint and a button on the Profile page. Numbers only.
+  - Storage in two new tables (migration 0006). Pairs are built on request, not automatically, because building costs model calls.
+  - Metadata: pairs available and shown, by register, and the thinking profile's state.
+- Hypothesis: shown the task done several times by the writer, the model makes changes that move a generic passage toward the writer's own wording. The held-out gain is the test.
+- Metrics, stand-in corpus and stand-in model only (four synthetic calibration texts, one messy pasted report, one transcript, with a rule-based stand-in for the model that was made to fail on purpose in three ways):
+  - 34 passages in 6 model calls. 19 pairs kept: 13 formal, 1 informal, 5 spoken, 0 natural. 15 rejected: 7 identical, 4 with a missing generic side, 4 for length, 0 for facts or names. Run file: `runs/2026-12-02-stand-in-pair-build.json`.
+  - Held-out check on 20 stand-in pairs: 4 held back, 4 converted. A stand-in converter that writes the passage as the writer has it scores an overlap gain above 0.3 with 4 of 4 improved. One that changes nothing scores a gain of 0.
+  - Tests: 295 passing (249 before).
+  - Migration 0006 (two new tables) is written. It has not been applied to production. Without it the voice pass uses exemplars as before, and the build route answers that the database needs an update and makes no model call.
+- Not measured: anything on a real model or the owner's corpus. No live call was made. The owner's reviewer builds the pairs and runs the held-out check in production, and that run is the first real data point for the research question.
+- Neurons used: 0.

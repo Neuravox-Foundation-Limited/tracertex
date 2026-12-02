@@ -25,7 +25,7 @@ const numbers = (object, keys) => Object.fromEntries(keys.map((key) => [key, num
 const OUTCOMES = ["transformed", "close_to_source", "kept_as_source", "below_movement_floor", "preserved"];
 const KEPT_REASONS = ["NO_MODEL_OUTPUT", "NO_SAFE_CANDIDATE", "GLOBAL_VALIDATION", "FAITHFULNESS", "COVERAGE"];
 const CLOSE_REASONS = ["VERBATIM", "STYLE_JUDGE", "FAITHFULNESS_REVERTED", "MOSTLY_VERBATIM", "STYLE_TIE", "ONE_VOICE"];
-const GATES = ["FACT", "NAME", "FIRST_PERSON", "STANCE", "NEGATION", "SEQUENCE", "CONTRAST", "CAUSE_ADDED", "CAUSE_LOST", "LIMIT", "ENUMERATION", "LENGTH", "COVERAGE", "SENTENCE_COVERAGE", "BOUNDARIES", "OVER_SPLIT", "PARAGRAPHS", "VOICE", "LIST_ORDER", "CONJUNCTION_CHAIN", "LABEL", "MOOD", "SCORING_ERROR"];
+const GATES = ["FACT", "NAME", "FIRST_PERSON", "STANCE", "NEGATION", "SEQUENCE", "COMMA_SPLICE", "CAUSAL_AS", "MID_CONNECTIVE", "CONTRAST", "CAUSE_ADDED", "CAUSE_LOST", "LIMIT", "ENUMERATION", "LENGTH", "COVERAGE", "SENTENCE_COVERAGE", "BOUNDARIES", "OVER_SPLIT", "PARAGRAPHS", "VOICE", "LIST_ORDER", "CONJUNCTION_CHAIN", "LABEL", "MOOD", "SCORING_ERROR"];
 const FAITHFULNESS_STATUS = ["checked", "unchecked", "not_needed"];
 const FAITHFULNESS_KINDS = ["new_assertion", "agent", "strength", "examples", "cause_condition_qualifier", "connective", "pronoun", "dropped", "other"];
 const JUDGE_WINNERS = ["candidate", "source", "tie", "unavailable"];
@@ -62,8 +62,12 @@ const record = {
     available: numbers(response.evidence.available, ["words", "excerpts", "sources", "formalWords", "informalWords"]), sent: numbers(response.evidence.sent, ["words", "excerpts", "formalWords", "informalWords"]),
     words: response.evidence.words ? { written: numbers(response.evidence.words.written, ["formal", "informal"]), edited: numbers(response.evidence.words.edited, ["formal", "informal"]), spoken: number(response.evidence.words.spoken) } : undefined,
     thinkingObservations: number(response.evidence.thinkingObservations),
+    thinkingProfile: label(response.evidence.thinkingProfile, ["present", "missing", "empty", "none"]),
+    pairs: response.evidence.pairs ? { available: numbers(response.evidence.pairs.available, ["total", "formal", "informal", "spoken", "natural"]), sent: numbers(response.evidence.pairs.sent, ["pairs", "formal", "informal", "sectionsWithPairs"]) } : undefined,
     rhythm: response.evidence.rhythm ? { basis: label(response.evidence.rhythm.basis, ["matching_register", "combined", "source_draft"]), register: label(response.evidence.rhythm.register, ["formal", "informal"]), sentenceCount: number(response.evidence.rhythm.sentenceCount), quantiles: response.evidence.rhythm.quantiles ? numbers(response.evidence.rhythm.quantiles, ["p10", "p25", "p50", "p75", "p90"]) : undefined, shortSentenceShare: number(response.evidence.rhythm.shortSentenceShare) } : undefined,
   } : undefined,
+  // A saved held-out report can be recorded with the same script: pass it as the response.
+  heldOut: response.heldOut ?? (typeof response.overlapGain === "number" ? response : undefined) ? { status: label((response.heldOut ?? response).status, ["completed", "too_few_pairs", "no_conversions"]), ...numbers(response.heldOut ?? response, ["pairs", "heldOut", "converted", "overlapGeneric", "overlapConverted", "overlapGain", "improved", "rhythmGeneric", "rhythmConverted", "modelCalls", "neurons"]) } : undefined,
   oneVoice: response.oneVoice ? { basis: label(response.oneVoice.basis, ["unchanged_sections", "source_document"]), reference: numbers(response.oneVoice.reference, ["sentences", "median", "shortShare"]), ...numbers(response.oneVoice, ["outliers", "harmonised", "returnedSource"]) } : undefined,
   corpusFilter: response.corpus ? { ...numbers(response.corpus, ["wordsBefore", "wordsAfter"]), dropped: numbers(response.corpus.dropped, ["heading", "list", "table", "caption", "reference", "short", "no_sentence_end"]), before: { quantiles: numbers(response.corpus.before.quantiles, ["p10", "p25", "p50", "p75", "p90"]), shortSentenceShare: number(response.corpus.before.shortSentenceShare) }, after: { quantiles: numbers(response.corpus.after.quantiles, ["p10", "p25", "p50", "p75", "p90"]), shortSentenceShare: number(response.corpus.after.shortSentenceShare) } } : undefined,
   retried: typeof response.retried === "boolean" ? response.retried : undefined,

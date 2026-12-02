@@ -1,4 +1,4 @@
-import type { EvidenceRegister, EvidenceWords, RhythmProfile, StyleFingerprint, WriterProfile } from "../src/editor/eventTypes";
+import type { EvidenceRegister, EvidenceWords, RhythmProfile, StyleFingerprint, TransferPair, WriterProfile } from "../src/editor/eventTypes";
 import { registerOfTask, selectExemplars } from "../src/profile/styleFingerprint";
 import { compareProtectedFacts } from "../src/validation/compareProtectedFacts";
 import { compareSemanticSignals } from "../src/validation/compareSemanticSignals";
@@ -11,7 +11,8 @@ import { buildFaithfulnessPrompt, buildStyleJudgePrompt, FAITHFULNESS_SYSTEM, ty
 import { measureMovement } from "./styleMovement";
 import { repairBySentenceReversion, repairSentences, revertSentences } from "./styleRepair";
 import { type DraftSection, normalizeDraft, paragraphBreakOf, renderSection, splitDraftIntoSections } from "./styleSections";
-import { type ArchitectureBasis, architectureFor, buildHarmonisePrompt, buildStructuralPrompt, buildVoicePrompt, detectSourceRegister, openingSharesFor, rhythmFor, type SourceRegister, voiceFor } from "./stylePrompts";
+import { type ArchitectureBasis, architectureFor, buildHarmonisePrompt, buildStructuralPrompt, buildVoicePrompt, detectSourceRegister, openingSharesFor, rhythmFor, type SourceRegister, usableObservations, voiceFor } from "./stylePrompts";
+import { pairCounts, selectPairs, speechVocabulary, transferPairBlock } from "./transferPairs";
 
 export { detectSourceRegister, writerProfileToStyleContext, fingerprintContext, buildStructuralPrompt, buildVoicePrompt } from "./stylePrompts";
 export { measureMovement } from "./styleMovement";
@@ -69,14 +70,23 @@ export interface EvidenceReport {
   sent: { words: number; excerpts: number; formalWords: number; informalWords: number };
   /** Filtered words of evidence by kind. Spoken evidence is counted here and never sent as an exemplar. */
   words: { written: { formal: number; informal: number }; edited: { formal: number; informal: number }; spoken: number };
+  /** Observations that carry a contrast and enough support to be sent. */
   thinkingObservations: number;
-  /** "missing" means there is spoken evidence and no profile was built from it yet, so the run went ahead without one. */
-  thinkingProfile: "present" | "missing" | "none";
+  /**
+   * "missing" means there is spoken evidence and no profile built under the current rules, so the run went ahead without one.
+   * "empty" means a profile was built and none of its observations earned a place.
+   */
+  thinkingProfile: "present" | "missing" | "empty" | "none";
+  /** Transfer pairs held for the writer, and the mean number shown per prose section. Spoken pairs are never shown to a formal or neutral draft. */
+  pairs: { available: { total: number; formal: number; informal: number; spoken: number; natural: number }; sent: { pairs: number; formal: number; informal: number; sectionsWithPairs: number } };
   /** Where sentence architecture came from for this draft, with the quantiles used when it came from the writer. */
   rhythm: { basis: ArchitectureBasis; register?: EvidenceRegister; sentenceCount?: number; quantiles?: RhythmProfile["lengthQuantiles"]; shortSentenceShare?: number };
 }
 
-export function evidenceReport(fingerprint: StyleFingerprint | undefined, passages: string[], register: SourceRegister = "neutral"): EvidenceReport {
+/** The rules a cached thinking profile has to have been built under. Kept in step with THINKING_RULES in thinkingProfile.ts. */
+export const CURRENT_THINKING_RULES = 2;
+
+export function evidenceReport(fingerprint: StyleFingerprint | undefined, passages: string[], register: SourceRegister = "neutral", pairs: TransferPair[] = []): EvidenceReport {
   type Excerpt = StyleFingerprint["representativeExcerpts"][number];
   const count = (excerpts: Excerpt[]) => {
     const words = (wanted: "formal" | "informal") => excerpts.filter((excerpt) => (excerpt.register ?? registerOfTask(excerpt.taskType)) === wanted).reduce((sum, excerpt) => sum + wordCount(excerpt.text), 0);
@@ -88,12 +98,16 @@ export function evidenceReport(fingerprint: StyleFingerprint | undefined, passag
   const mean = (key: "words" | "excerpts" | "formalWords" | "informalWords") => drawn.length ? Math.round(drawn.reduce((sum, item) => sum + item[key], 0) / drawn.length) : 0;
   const kinds: EvidenceWords = fingerprint?.statistics.evidenceWords ?? { writtenFormal: 0, writtenInformal: 0, editedFormal: 0, editedInformal: 0, spoken: 0 };
   const architecture = architectureFor(fingerprint, register);
+  const profile = fingerprint?.thinkingProfile; const usable = usableObservations(profile?.observations ?? []);
+  const shownPerSection = passages.map((passage) => selectPairs(passage, pairs, register));
+  const meanShown = (measure: (shown: TransferPair[]) => number) => shownPerSection.length ? Number((shownPerSection.reduce((sum, shown) => sum + measure(shown), 0) / shownPerSection.length).toFixed(1)) : 0;
   return {
     available: { ...count(pool), sources: new Set(pool.map((excerpt) => excerpt.sessionId)).size },
     sent: { words: mean("words"), excerpts: mean("excerpts"), formalWords: mean("formalWords"), informalWords: mean("informalWords") },
     words: { written: { formal: kinds.writtenFormal, informal: kinds.writtenInformal }, edited: { formal: kinds.editedFormal, informal: kinds.editedInformal }, spoken: kinds.spoken },
-    thinkingObservations: fingerprint?.thinkingProfile?.observations.length ?? 0,
-    thinkingProfile: fingerprint?.thinkingProfile?.observations.length ? "present" : kinds.spoken > 0 ? "missing" : "none",
+    thinkingObservations: usable.length,
+    thinkingProfile: usable.length ? "present" : kinds.spoken <= 0 ? "none" : profile && (profile.rules ?? 1) >= CURRENT_THINKING_RULES ? "empty" : "missing",
+    pairs: { available: pairCounts(pairs), sent: { pairs: meanShown((shown) => shown.length), formal: meanShown((shown) => shown.filter((pair) => pair.register === "formal").length), informal: meanShown((shown) => shown.filter((pair) => pair.register === "informal").length), sectionsWithPairs: shownPerSection.filter((shown) => shown.length > 0).length } },
     rhythm: { basis: architecture.basis, ...(architecture.register ? { register: architecture.register } : {}), ...(architecture.rhythm ? { sentenceCount: architecture.rhythm.sentenceCount, quantiles: architecture.rhythm.lengthQuantiles, shortSentenceShare: architecture.rhythm.shortSentenceShare } : {}) },
   };
 }
@@ -336,6 +350,8 @@ export interface TransformOptions {
   modelParams?: Record<string, unknown>;
   /** Tokens added to every call's limit, for models that spend output tokens on reasoning. */
   extraTokens?: number;
+  /** The writer's transfer pairs. With enough of them in the draft's register, the voice pass is shown pairs in place of exemplars. */
+  pairs?: TransferPair[];
 }
 
 async function transformSection(ai: Ai, section: DraftSection, sectionIndex: number, profile: WriterProfile, fingerprint: StyleFingerprint | undefined, budget: ModelBudget, register: SourceRegister, options: Required<TransformOptions>): Promise<SectionResult> {
@@ -348,6 +364,8 @@ async function transformSection(ai: Ai, section: DraftSection, sectionIndex: num
   const asSource = (outcome: SectionStatus, selectionReason: string, extra: Partial<SectionDiagnostics> = {}, generated = false): SectionResult => ({ sourceBody: section.body, outputBody: section.body, generated, diagnostics: { sectionIndex, hasHeading, outcome, wordCount: words, outputWordCount: words, modelCalls, attempts, selectedAttempt: "preserved", selectedCandidateIndex: -1, ...(prose ? { passive: passiveOf(section.body) } : {}), selectionReason, ...extra } });
   if (!prose) return asSource("preserved", section.kind === "header" ? "Memo header preserved verbatim." : section.kind === "references" ? "Reference list preserved verbatim." : "Heading or very short section preserved verbatim.");
 
+  // The task shown done: pairs in the draft's register, matched to the kinds of sentence this section is made of.
+  const shownPairs = selectPairs(section.body, options.pairs, register);
   const pool: PoolEntry[] = [];
   const score = async (attempt: AttemptKind, text: string) => {
     const [scored] = await rankCandidates(section.body, [text], fingerprint, deterministicStyleScorer, register);
@@ -367,7 +385,7 @@ async function transformSection(ai: Ai, section: DraftSection, sectionIndex: num
   const generate = async (prompt: string, temperature: number) => { const raw = await call({ system: GENERATION_SYSTEM, prompt, maxTokens: Math.min(4096, Math.max(512, Math.round(words * 3))), temperature, purpose: "generation" }); const text = raw ? cleanModelText(raw) : ""; return text || undefined; };
   const audit = (base: CandidateScore | undefined) => {
     const current = base?.candidate ?? section.body;
-    return buildVoicePrompt(section.body, current, auditFindings(section.body, current, fingerprint), profile, fingerprint, { register, repairs: base && !base.valid ? base.corrections : undefined, includeSource: Boolean(base && !base.valid), keepBoundaries: safetyOptions.keepBoundaries });
+    return buildVoicePrompt(section.body, current, auditFindings(section.body, current, fingerprint), profile, fingerprint, { register, repairs: base && !base.valid ? base.corrections : undefined, includeSource: Boolean(base && !base.valid), keepBoundaries: safetyOptions.keepBoundaries, ...(shownPairs.length ? { pairBlock: transferPairBlock(shownPairs) } : {}), speechLine: register === "conversational" ? "" : speechVocabulary(options.pairs) });
   };
   // Pass 1 changes how sentences are built, and runs only when there is
   // written evidence of how this writer builds them in this register. Pass 2
@@ -417,7 +435,7 @@ async function transformSection(ai: Ai, section: DraftSection, sectionIndex: num
   // argument. When the source clearly reads more like the writer, the writer
   // would not have changed this passage, and the source is returned.
   let styleJudge: StyleJudgeReport = { winner: "unavailable", confidence: 0 };
-  const exemplars = styleJudgeExemplars(section.body, fingerprint); const thinking = fingerprint?.thinkingProfile?.observations ?? [];
+  const exemplars = styleJudgeExemplars(section.body, fingerprint); const thinking = usableObservations(fingerprint?.thinkingProfile?.observations ?? []);
   if (exemplars.length || thinking.length) {
     const candidateFirst = options.random() < .5;
     const judgedRaw = await call({ system: STYLE_JUDGE_SYSTEM, prompt: buildStyleJudgePrompt(exemplars, candidateFirst ? selected.score.candidate : section.body, candidateFirst ? section.body : selected.score.candidate, thinking), maxTokens: 120, temperature: 0, purpose: "style_judge" });
@@ -508,7 +526,7 @@ function globalValidation(source: string, text: string) {
 }
 
 export async function transformWithProfile(ai: Ai, draft: string, profile: WriterProfile, fingerprint?: StyleFingerprint, options: TransformOptions = {}): Promise<TransformationResult> {
-  const settings: Required<TransformOptions> = { model: options.model ?? STYLE_MODEL, random: options.random ?? Math.random, modelParams: options.modelParams ?? {}, extraTokens: options.extraTokens ?? 0 };
+  const settings: Required<TransformOptions> = { model: options.model ?? STYLE_MODEL, random: options.random ?? Math.random, modelParams: options.modelParams ?? {}, extraTokens: options.extraTokens ?? 0, pairs: options.pairs ?? [] };
   const source = normalizeDraft(draft);
   const sections = splitDraftIntoSections(source);
   const paragraphBreak = paragraphBreakOf(source);
@@ -580,7 +598,7 @@ export async function transformWithProfile(ai: Ai, draft: string, profile: Write
   const writerPassiveShare = voiceFor(fingerprint)?.passiveShare; const voice = compareVoice(proseSource, proseOutput, writerPassiveShare);
   const passive: PassiveReport = { source: voice.sourceShare, output: voice.outputShare, ...(writerPassiveShare === undefined ? {} : { writer: writerPassiveShare }) };
   const closeToSource = prose.length > 0 && prose.every((result) => result.diagnostics.outcome !== "transformed");
-  const diagnostics: TransformationDiagnostics = { sections: results.map((result) => result.diagnostics), modelCalls: budget.used, neurons: round(budget.neurons), aiFailures: budget.failures, closeToSource, revertedSections: reverted.size, movement, passive, evidence: evidenceReport(fingerprint, prose.map((result) => result.sourceBody), register), oneVoice, globalValidation: { protectedFactFailures: global.protectedFactFailures, semanticWarnings: globalSemantic.length, hardFailures: global.hardFailures }, selectionReason: "Each section pools its construction and voice candidates and their sentence-repaired versions. The best candidate that passes the safety, form and fluency gates is checked for faithfulness by a model, with flagged sentences reverted, and then compared blind with the source for likeness to the writer. A section the writer would not change is returned as its source. Movement is reported and does not rank candidates." };
+  const diagnostics: TransformationDiagnostics = { sections: results.map((result) => result.diagnostics), modelCalls: budget.used, neurons: round(budget.neurons), aiFailures: budget.failures, closeToSource, revertedSections: reverted.size, movement, passive, evidence: evidenceReport(fingerprint, prose.map((result) => result.sourceBody), register, settings.pairs), oneVoice, globalValidation: { protectedFactFailures: global.protectedFactFailures, semanticWarnings: globalSemantic.length, hardFailures: global.hardFailures }, selectionReason: "Each section pools its construction and voice candidates and their sentence-repaired versions. The best candidate that passes the safety, form and fluency gates is checked for faithfulness by a model, with flagged sentences reverted, and then compared blind with the source for likeness to the writer. A section the writer would not change is returned as its source. Movement is reported and does not rank candidates." };
   const sectionSummaries: SectionSummary[] = results.map(({ diagnostics: section, score }) => ({ index: section.sectionIndex, hasHeading: section.hasHeading, wordCount: section.wordCount, outputWordCount: section.outputWordCount, outcome: section.outcome, ...(section.keptReason ? { keptReason: section.keptReason } : {}), ...(section.closeReason ? { closeReason: section.closeReason } : {}), modelCalls: section.modelCalls, ...(score ? { scores: { meaning: score.meaning, style: score.style, fluency: score.fluency, movement: score.movement, total: score.total } } : {}), ...(section.passive ? { passive: section.passive } : {}), ...(section.faithfulness ? { faithfulness: section.faithfulness } : {}), ...(section.styleJudge ? { styleJudge: section.styleJudge } : {}), ...(section.voiceAlignment ? { voiceAlignment: section.voiceAlignment } : {}), ...(section.coverage ? { coverage: section.coverage } : {}), ...(section.attempts.length ? { refusedGates: [...new Set(section.attempts.flatMap((attempt) => attempt.candidates.flatMap((candidate) => candidate.diagnostics.gates)))].sort() } : {}) }));
   return { transformed, scores: results.flatMap((result) => result.score ? [result.score] : []), sections: sectionSummaries, closeToSource, diagnostics };
 }

@@ -42,6 +42,33 @@ const CAUSAL_LINKS = /\b(?:because|therefore|thus|hence|consequently|as a result
 
 /** Words that order steps or events inside a sentence. Each occurrence has to survive. */
 const ORDER_WORDS = ["then", "next", "first", "finally", "after", "before", "afterwards", "subsequently"];
+const SUBJECT_START = "(?:the|this|these|those|that|it|its|they|their|we|our|he|she|there|each|every|some|many|most|all|both|\\p{Lu}[\\p{L}\\p{N}'’-]*)";
+/** "…, as the board had agreed" and "…, since it was late": a reason given in a clause of its own. "Such as", "as well as" and "as a result" are something else. */
+const CAUSAL_AS = new RegExp(`,\\s+(?:as|since)\\s+${SUBJECT_START}\\s+(?!as\\b)`, "gu");
+const MID_CONNECTIVE = /[,;]\s+(?:moreover|furthermore|additionally|however|therefore|thus|consequently|nevertheless|nonetheless|meanwhile|indeed|also|besides)\b/gi;
+const JOINING_WORD = /^(?:and|but|or|so|yet|nor|for|while|whereas|although|though|because|since|as|if|unless|until|when|where|which|who|whose|that|then|after|before|once)$/i;
+
+/**
+ * Comma splices created by a rewrite: two source sentences that now stand in
+ * one output sentence with nothing between them but a comma. The end of the
+ * first and the start of the second are found in the output and the text
+ * between them is read.
+ */
+export function commaSplices(input: string, output: string): number {
+  const sentences = input.split(/\n+/).flatMap((paragraph) => rhythmSentences(paragraph));
+  const lower = output.toLowerCase(); let splices = 0;
+  for (let index = 0; index + 1 < sentences.length; index += 1) {
+    const end = rhythmWords(sentences[index]!).slice(-3).join(" ").toLowerCase(); const startWords = rhythmWords(sentences[index + 1]!).slice(0, 3);
+    if (rhythmWords(sentences[index]!).length < 4 || startWords.length < 3) continue;
+    const start = startWords.join(" ").toLowerCase();
+    const from = lower.indexOf(end); if (from < 0) continue;
+    const to = lower.indexOf(start, from + end.length); if (to < 0 || to - (from + end.length) > 4) continue;
+    const between = lower.slice(from + end.length, to);
+    if (/^,\s*$/.test(between) && !JOINING_WORD.test(startWords[0]!)) splices += 1;
+  }
+  return splices;
+}
+
 const CONTRAST_LINKS = /\b(?:however|although|though|but|yet|whereas|nevertheless|nonetheless|despite|in contrast|on the other hand|instead)\b/gi;
 
 /**
@@ -61,6 +88,12 @@ export function markerChanges(input: string, output: string): string[] {
   // "moreover" or "however" in its place, says something else.
   const dropped = ORDER_WORDS.filter((word) => { const pattern = new RegExp(`\\b${word}\\b`, "gi"); return count(output, pattern) < count(input, pattern); });
   if (dropped.length) reasons.push(`A sequence marker was dropped or replaced: ${dropped.map((word) => `"${word}"`).join(", ")}. The source orders its steps with it. Keep each one where it is, and never put "moreover", "also" or "however" in its place.`);
+  // "As" and "since" after a comma, with a subject following, give a reason. Introducing one invents a cause.
+  if (count(output, CAUSAL_AS) > count(input, CAUSAL_AS)) reasons.push('A causal "as" or "since" was introduced: a clause now gives a reason the source does not give. Remove it and state the two points as the source does.');
+  // A connective dropped into the middle of a sentence joins two statements the source kept apart.
+  if (count(output, MID_CONNECTIVE) > count(input, MID_CONNECTIVE)) reasons.push('A connective was placed in the middle of a sentence ("…, moreover, …") where the source has none. Remove it.');
+  const splices = commaSplices(input, output);
+  if (splices) reasons.push(`${splices} comma splice${splices === 1 ? " was" : "s were"} created by joining two source sentences with only a comma. Keep them as separate sentences, or join them the way the source joins clauses.`);
   // Setting two points against each other is a claim about how they relate.
   const sourceContrast = count(input, CONTRAST_LINKS);
   if (count(output, CONTRAST_LINKS) > sourceContrast) reasons.push(`A contrast was created that the source does not state. The source has ${sourceContrast} (${listed(CONTRAST_LINKS) || "none"}). Remove every "however", "although", "but" or "yet" placed between points the source merely sets side by side.`);
@@ -302,7 +335,7 @@ export function assessSafety(input: string, output: string, options: SafetyOptio
   const lengthDrift = sourceWords >= 20 && (lengthRatio < .65 || lengthRatio > 1.5);
   const drift = sourceWords >= 20 && coverage < MIN_CONTENT_COVERAGE;
   const semanticHardFailures = [guardrails.stance, guardrails.negation, lengthDrift, drift].filter(Boolean).length + markers.length;
-  const markerGate = (reason: string) => reason.includes("sequence marker") ? "SEQUENCE" : reason.includes("contrast") ? "CONTRAST" : reason.includes("link was created") ? "CAUSE_ADDED" : reason.includes("links were lost") ? "CAUSE_LOST" : reason.includes("condition or limit") ? "LIMIT" : "ENUMERATION";
+  const markerGate = (reason: string) => reason.includes("comma splice") ? "COMMA_SPLICE" : reason.includes('causal "as"') ? "CAUSAL_AS" : reason.includes("middle of a sentence") ? "MID_CONNECTIVE" : reason.includes("sequence marker") ? "SEQUENCE" : reason.includes("contrast") ? "CONTRAST" : reason.includes("link was created") ? "CAUSE_ADDED" : reason.includes("links were lost") ? "CAUSE_LOST" : reason.includes("condition or limit") ? "LIMIT" : "ENUMERATION";
   const gates = [...new Set([facts.valid ? undefined : "FACT", missingTerms.length ? "NAME" : undefined, guardrails.firstPerson ? "FIRST_PERSON" : undefined, guardrails.stance ? "STANCE" : undefined, guardrails.negation ? "NEGATION" : undefined, ...markers.map(markerGate), lengthDrift ? "LENGTH" : undefined, drift ? "COVERAGE" : undefined, ...form.gates].filter((gate): gate is string => Boolean(gate)))];
   const warnings = [
     ...facts.warnings.map((warning) => warning.message),

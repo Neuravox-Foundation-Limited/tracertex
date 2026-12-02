@@ -119,11 +119,22 @@ export interface WritingSample { id: string; register: EvidenceRegister; /** Abs
  */
 export type EvidenceKind = "written" | "spoken" | "edited";
 
+/** What a passage is doing, so that examples can be matched to the passage being rewritten. */
+export type SentenceFunction = "claim" | "evidence" | "recommendation" | "condition" | "list_item";
+
+/**
+ * A before-and-after of the task itself: a flat, generic rendering of a short
+ * passage, and the same passage as this writer wrote it. "generated" pairs have
+ * a model-written generic side. "natural" pairs come from speech the writer
+ * then edited, where the transcript is the before and the edited text the after.
+ */
+export interface TransferPair { id: string; sourceId: string; kind: EvidenceKind; register: EvidenceRegister; origin: "generated" | "natural"; sentenceFunction: SentenceFunction; neutral: string; original: string; neutralWords: number; originalWords: number }
+
 export type ThinkingAspect = "opening" | "ordering" | "examples" | "emphasis" | "commitment" | "words" | "connectives";
 /** One evidence-bound observation about how the speaker makes a point, with the number of times it was seen. */
 export interface ThinkingObservation { aspect: ThinkingAspect; observation: string; count: number }
 /** Built from spoken evidence by one model call and cached until that evidence changes. */
-export interface ThinkingProfile { sampleIds: string[]; sourceWordCount: number; createdAt: string; observations: ThinkingObservation[] }
+export interface ThinkingProfile { sampleIds: string[]; sourceWordCount: number; createdAt: string; observations: ThinkingObservation[]; /** Which rules the observations were built under. Absent on the first profiles, which were often generic. A lower number means the profile is rebuilt. */ rules?: number }
 
 /** Words of evidence by kind and register. Written and edited counts are of running prose after filtering. Spoken counts are of the cleaned transcript. */
 export interface EvidenceWords { writtenFormal: number; writtenInformal: number; editedFormal: number; editedInformal: number; spoken: number }
