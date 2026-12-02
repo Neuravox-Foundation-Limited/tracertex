@@ -133,3 +133,16 @@ Why: most people can talk for five minutes far more easily than they can find 60
 Decision (1 December 2026): "then", "next", "first", "finally", "after", "before", "afterwards" and "subsequently" may not be dropped. The faithfulness judge has two more categories: a connective that changed the logical relation, and an unclear pronoun reference.
 
 Why: a production run turned "then address X" into "Moreover, address X" and passed every check, and split a noun phrase into a sentence beginning "They". Both read smoothly and both change what the text says.
+
+## D23. No benchmarks against the production AI allowance
+
+Decision (2 December 2026, the owner's standing rule):
+
+- No benchmark and no model comparison is run against the production Cloudflare account's Workers AI allowance.
+- Unit and integration tests use the stand-in model.
+- If a live model call is truly needed, it is capped at 500 neurons per task. The day's usage is checked first, and the neurons used are stated in the report.
+- Real-document evaluation runs happen once per release, in production, by the owner's reviewer.
+
+Why: local benchmark runs bill the same account as production, which has a free allowance of 10,000 neurons a day. On 1 December about 12,000 of the day's 13,437 neurons went on local benchmarking for this study, and production transforms failed for about 21 hours. One evaluation run per release by the reviewer also gives the study one comparable data point per change, read by the same person, in the conditions users meet.
+
+How it changes the record: run files in `runs/` now come from the reviewer's production run for each release. Entries in `LOG.md` report test results from the stand-in model, the reviewer's run when there is one, and the neurons used by any live call.

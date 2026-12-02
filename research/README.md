@@ -55,10 +55,10 @@ npm run typecheck && npm test && npm run lint && npm run build
 
 `worker/fixtures/memoBenchmark.ts` is a synthetic memo with the structure of real pasted documents, in both line-break forms. `worker/fixtures/briefingBenchmark.ts` is the older synthetic briefing with a synthetic writer. `worker/realDocuments.test.ts` runs the pipeline on the memo with a stand-in model.
 
-A live run against Workers AI:
+Live runs against Workers AI follow the rule in DECISIONS D23. Benchmarks and model comparisons are not run against the production account. A real-document evaluation happens once per release, in production, by the owner's reviewer:
 
-1. Production: sign in at tracertext.com, paste the document on the Write page and apply. In the browser's network panel, save the `/api/transform` response body to a file outside the repository.
-2. Local: write a scratch Worker outside the repository with only an `ai` binding that imports `transformWithProfile` from `worker/styleTransformer.ts`, build a fingerprint with `buildStyleFingerprint`, and run it under `wrangler dev`. The AI binding always calls the remote service and bills the account.
+1. Sign in at tracertext.com, paste the document on the Write page and apply.
+2. In the browser's network panel, save the `/api/transform` response body to a file outside the repository.
 3. Record the run. The script copies numeric metadata only and drops the rewritten text and the review warnings.
 
 ```sh
