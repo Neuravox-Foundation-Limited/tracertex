@@ -146,3 +146,16 @@ Decision (2 December 2026, the owner's standing rule):
 Why: local benchmark runs bill the same account as production, which has a free allowance of 10,000 neurons a day. On 1 December about 12,000 of the day's 13,437 neurons went on local benchmarking for this study, and production transforms failed for about 21 hours. One evaluation run per release by the reviewer also gives the study one comparable data point per change, read by the same person, in the conditions users meet.
 
 How it changes the record: run files in `runs/` now come from the reviewer's production run for each release. Entries in `LOG.md` report test results from the stand-in model, the reviewer's run when there is one, and the neurons used by any live call.
+
+## D24. Model experiment: is the near copy a limit of the model or of the design?
+
+Question (2 December 2026): with the gates, judges and prompts held fixed, does a much larger open-weights model produce output that reads more like the writer than the current model does, on the same document and the same real evidence?
+
+Set-up: one run pair on Workers AI as an owner-approved exception to D23, with a budget of 4,500 neurons. Generation on `@cf/openai/gpt-oss-120b`, the strongest open-weights model that fits two runs in the budget on the free allocation. Both judges stay on the current model. The current model's two production runs of the same day are the comparison.
+
+What result leads to which decision:
+- The larger model changes clearly more, the changes survive the gates and judges, and a reader finds them closer to the writer: the model is the limit. Next step is a costed proposal to change the generation model.
+- The larger model's output is also nearly the source, or changes more and reads no better: the design is the limit. The model stays, and the next work is on what the engine is allowed and equipped to change: the evidence in front of it and the instructions that turn evidence into edits.
+- The larger model changes more and the gates or judges remove the changes: the checks are the limit, and each removed change is examined for whether the check was right.
+
+Result: the second case. See the log entry of the same date. The model stays `@cf/google/gemma-4-26b-a4b-it`.

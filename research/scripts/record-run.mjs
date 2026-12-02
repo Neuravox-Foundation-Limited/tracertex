@@ -23,9 +23,9 @@ const number = (value) => typeof value === "number" && Number.isFinite(value) ? 
 const numbers = (object, keys) => Object.fromEntries(keys.map((key) => [key, number(object?.[key])]).filter(([, value]) => value !== undefined));
 // "below_movement_floor" is the outcome used before 1 December 2026, kept so older responses still record.
 const OUTCOMES = ["transformed", "close_to_source", "kept_as_source", "below_movement_floor", "preserved"];
-const KEPT_REASONS = ["NO_MODEL_OUTPUT", "NO_SAFE_CANDIDATE", "GLOBAL_VALIDATION", "FAITHFULNESS"];
+const KEPT_REASONS = ["NO_MODEL_OUTPUT", "NO_SAFE_CANDIDATE", "GLOBAL_VALIDATION", "FAITHFULNESS", "COVERAGE"];
 const CLOSE_REASONS = ["VERBATIM", "STYLE_JUDGE", "FAITHFULNESS_REVERTED", "MOSTLY_VERBATIM", "STYLE_TIE", "ONE_VOICE"];
-const GATES = ["FACT", "NAME", "FIRST_PERSON", "STANCE", "NEGATION", "SEQUENCE", "CONTRAST", "CAUSE_ADDED", "CAUSE_LOST", "LIMIT", "ENUMERATION", "LENGTH", "COVERAGE", "BOUNDARIES", "OVER_SPLIT", "PARAGRAPHS", "VOICE", "LIST_ORDER", "CONJUNCTION_CHAIN", "LABEL", "MOOD", "SCORING_ERROR"];
+const GATES = ["FACT", "NAME", "FIRST_PERSON", "STANCE", "NEGATION", "SEQUENCE", "CONTRAST", "CAUSE_ADDED", "CAUSE_LOST", "LIMIT", "ENUMERATION", "LENGTH", "COVERAGE", "SENTENCE_COVERAGE", "BOUNDARIES", "OVER_SPLIT", "PARAGRAPHS", "VOICE", "LIST_ORDER", "CONJUNCTION_CHAIN", "LABEL", "MOOD", "SCORING_ERROR"];
 const FAITHFULNESS_STATUS = ["checked", "unchecked", "not_needed"];
 const FAITHFULNESS_KINDS = ["new_assertion", "agent", "strength", "examples", "cause_condition_qualifier", "connective", "pronoun", "dropped", "other"];
 const JUDGE_WINNERS = ["candidate", "source", "tie", "unavailable"];
@@ -45,6 +45,8 @@ const record = {
   status: response.error ? "failed" : "completed",
   errorCode: /^[A-Z_]+$/.test(response.code ?? "") ? response.code : undefined,
   model: /^@cf\/[\w./-]+$/.test(response.model ?? "") ? response.model : undefined,
+  judgeModel: /^@cf\/[\w./-]+$/.test(response.judgeModel ?? "") ? response.judgeModel : undefined,
+  neuronsByModel: response.spent ? Object.fromEntries(Object.entries(response.spent).filter(([name]) => /^@cf\/[\w./-]+$/.test(name)).map(([name, value]) => [name, numbers(value, ["calls", "neurons", "inputTokens", "outputTokens"])])) : undefined,
   profileVersion: number(response.profileVersion),
   profileConfidence: number(response.profileConfidence),
   fingerprintVersion: number(response.fingerprintVersion),
@@ -72,6 +74,7 @@ const record = {
     passive: section.passive ? numbers(section.passive, ["source", "output", "writer"]) : undefined,
     faithfulness: section.faithfulness ? { status: label(section.faithfulness.status, FAITHFULNESS_STATUS), ...numbers(section.faithfulness, ["flagged", "revertedSentences"]), kinds: (section.faithfulness.kinds ?? []).map((kind) => label(kind, FAITHFULNESS_KINDS)).filter(Boolean) } : undefined,
     styleJudge: section.styleJudge ? { winner: label(section.styleJudge.winner, JUDGE_WINNERS), confidence: number(section.styleJudge.confidence) } : undefined,
+    coverage: section.coverage ? { status: label(section.coverage.status, ["passed", "failed", "not_rewritten"]), ...numbers(section.coverage, ["missing", "misplaced", "outOfOrder", "shortBy"]) } : undefined,
     refusedGates: Array.isArray(section.refusedGates) ? section.refusedGates.map((gate) => label(gate, GATES)).filter(Boolean) : undefined,
     voiceAlignment: section.voiceAlignment ? { action: label(section.voiceAlignment.action, ["harmonised", "returned_source"]), before: numbers(section.voiceAlignment.before, ["sentences", "median", "shortShare"]), after: numbers(section.voiceAlignment.after, ["sentences", "median", "shortShare"]) } : undefined,
   })) : undefined,

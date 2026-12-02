@@ -274,3 +274,27 @@ Entries up to and including the first real-document run were reconstructed on 1 
 - Hypothesis: none about style. No section can come back with a sentence missing or in the wrong paragraph.
 - Metrics: both production shapes are reproduced with invented text. On the deployed code the first loses the sentence and the second moves the paragraph opener into the paragraph before. On this commit both restore it in place. 249 tests passing (236 before). Tests that used reordered sentences as a harmless change were given a different harmless change, because reordering is now refused.
 - Outcome: fixed. Neurons used: 0.
+
+## 2026-12-02 · Sentence coverage fix deployed
+
+- Commit: 533d920. Worker version: 952450d4-2956-4788-a1e8-4118e32a161c.
+- Change: none beyond the commit. Deployment record.
+- Metrics: the build check passed. Signed out, `/api/health` answers 302 to the Access login.
+- Outcome: deployed before any neurons were spent on the experiment below.
+
+## 2026-12-02 · Model experiment: a 120B model in place of the current one for generation
+
+- Commit: 533d920 (engine unchanged). Local runs on Workers AI as an owner-approved exception to D23. Question and decision rule: DECISIONS D24.
+- Change: none to the repository's engine. For these runs only, generation calls went to `@cf/openai/gpt-oss-120b` with low reasoning effort and 1,500 extra output tokens per call, which the model needs or its replies are empty. Both judges stayed on Gemma. Non-breaking hyphens and spaces in the model's replies were normalised to ordinary ones. Prompts, gates and judges were the repository's own.
+- Candidates considered, from the pricing page read on 2 December, with the estimated neurons for one run of the real note with judges on Gemma: `gpt-oss-120b` about 1,800, `llama-3.3-70b` about 2,300, `qwen3.8-27b` about 3,300, `qwq-32b` about 3,100, `deepseek-r1-distill-qwen-32b` about 4,200, `mistral-small-3.1-24b` about 1,700, `llama-4-scout-17b` about 1,600, `gpt-oss-20b` about 1,050, `glm-4.7-flash` about 580, `qwen3-30b-a3b` about 510. The DeepSeek V4, GLM 5 and Kimi 2.6 and 2.7 models need a paid billing method. `nemotron-3-120b` and `kimi-k2.5` returned deprecation errors on 1 December. Only `gpt-oss-120b` among the larger models fits two runs in 4,500 neurons.
+- Hypothesis: if the model is the limit, a much larger one changes more and the changes read like the writer.
+- Evidence used: the owner's real fingerprint (version 5) and thinking profile (8 observations from 3,448 spoken words), read from production into a private file and deleted afterwards. Formal rhythm in force: median 24 words, lower quartile 19, short-sentence share 0.06.
+- Metrics:
+  - Run 1: HTTP 200, 45.5 seconds, 22 calls, 1,846 neurons (1,735 generation, 111 judges). 1,052 words out against 1,050. Exact sentence retention 0.833. One section transformed, four close to source, one verbatim. Faithfulness flagged 4 sentences, all as changed connectives, and reverted 6. Gates refused candidates for paragraphs, sentence coverage, contrast and length. Coverage passed on every rewritten section. Style judge: rewrite 1 (0.75), source 2 (0.85 and 0.7), tie 2. Run file: `runs/2026-12-02-experiment-gpt-oss-120b-run-1.json`.
+  - Run 2: HTTP 200, 33.8 seconds, 18 calls, 1,738 neurons (1,675 generation, 63 judges). 1,051 words out. Exact sentence retention 0.786. Two sections transformed, one close to source, two verbatim, one kept as source because the model merged its paragraphs. Faithfulness flagged 3 sentences and reverted 6. Coverage passed on every rewritten section. Style judge: rewrite 2 (0.7 and 0.75), tie 1. Run file: `runs/2026-12-02-experiment-gpt-oss-120b-run-2.json`.
+  - Comparison, the current model in production the same day: exact sentence retention about 0.69 in both runs, about 500 neurons and 12 seconds each.
+  - Cost: 3,584 neurons in total, inside the free allocation, so no charge. At the list price of $0.011 per 1,000 neurons this is about 4 US cents. The day's total before the experiment was 1,246.
+  - Not run: the third arm, for lack of budget. The motivation statement benchmark, because its file was not present.
+- Human reading (the engineer, both outputs against the source): the larger model changed less than the current one, and what it changed is no closer to a person's writing. Its main move is to join sentences with a comma or "and", which follows the writer's longer measured sentences in number only. Two of the joins are comma splices, one adds a causal "as" the source does not have, and one puts "moreover" in the middle of a sentence. None of these was caught by a gate. It also merged paragraphs twice and wrote typographic apostrophes where the source has plain ones.
+- Outcome: the design is the limit, and the model is not. A model more than four times the size, at nearly four times the cost and three times the wall time, produced a nearer copy with clumsier edits. The engine tells the model very precisely what it may not do and gives it measurements of sentence length, and it gives it little it can act on about how this writer would put a given point. The model stays as it is.
+- Found along the way, for the next task: the gates do not catch comma splices, a causal "as", or "moreover" used as a mid-sentence joiner, and they do not hold the source's apostrophe style.

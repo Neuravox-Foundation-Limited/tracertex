@@ -1,0 +1,328 @@
+{
+  "label": "experiment-gpt-oss-120b-run-2",
+  "date": "2026-12-02",
+  "commit": "533d920",
+  "environment": "local wrangler dev, remote Workers AI binding, owner-approved exception to D23",
+  "document": "private benchmark briefing note, 1,050 words, single line breaks, not in the repo",
+  "writer": "owner's real fingerprint version 5 with thinking profile, read privately from production",
+  "status": "completed",
+  "model": "@cf/openai/gpt-oss-120b",
+  "judgeModel": "@cf/google/gemma-4-26b-a4b-it",
+  "neuronsByModel": {
+    "@cf/openai/gpt-oss-120b": {
+      "calls": 12,
+      "neurons": 1674.7386322021484,
+      "inputTokens": 36287,
+      "outputTokens": 7629
+    },
+    "@cf/google/gemma-4-26b-a4b-it": {
+      "calls": 6,
+      "neurons": 62.93635845184326,
+      "inputTokens": 6967,
+      "outputTokens": 124
+    }
+  },
+  "wallTimeMs": 33761,
+  "modelCalls": 18,
+  "neurons": 1737.6749906539917,
+  "notes": "Generation on gpt-oss-120b, reasoning effort low. Both judges on Gemma. Prompts, gates and judges unchanged.",
+  "wordCounts": {
+    "source": 1050,
+    "output": 1051
+  },
+  "closeToSource": false,
+  "passive": {
+    "source": 0.048,
+    "output": 0.05,
+    "writer": 0.196
+  },
+  "evidence": {
+    "available": {
+      "words": 712,
+      "excerpts": 9,
+      "sources": 3,
+      "formalWords": 548,
+      "informalWords": 164
+    },
+    "sent": {
+      "words": 531,
+      "excerpts": 7,
+      "formalWords": 449,
+      "informalWords": 82
+    },
+    "words": {
+      "written": {
+        "formal": 1333,
+        "informal": 164
+      },
+      "edited": {
+        "formal": 0,
+        "informal": 0
+      },
+      "spoken": 3448
+    },
+    "thinkingObservations": 8,
+    "rhythm": {
+      "basis": "matching_register",
+      "register": "formal",
+      "sentenceCount": 49,
+      "quantiles": {
+        "p10": 12,
+        "p25": 19,
+        "p50": 24,
+        "p75": 31,
+        "p90": 41
+      },
+      "shortSentenceShare": 0.06
+    }
+  },
+  "oneVoice": {
+    "basis": "unchanged_sections",
+    "reference": {
+      "sentences": 18,
+      "median": 19,
+      "shortShare": 0.111
+    },
+    "outliers": 0,
+    "harmonised": 0,
+    "returnedSource": 0
+  },
+  "movement": {
+    "sentenceRetention": 0.929,
+    "exactSentenceRetention": 0.786,
+    "lexicalChange": 0.008,
+    "clauseOrderChange": 0.009,
+    "boundaryChange": 0.071,
+    "openingChange": 0.1,
+    "paragraphRestructure": 0,
+    "structuralScore": 0.055,
+    "movementScore": 0.05,
+    "tooLightReasons": [
+      "LOW_MOVEMENT",
+      "LOW_STRUCTURAL_MOVEMENT",
+      "SOURCE_SENTENCES_RETAINED"
+    ]
+  },
+  "sections": [
+    {
+      "index": 0,
+      "wordCount": 33,
+      "outputWordCount": 33,
+      "modelCalls": 0,
+      "hasHeading": false,
+      "outcome": "preserved"
+    },
+    {
+      "index": 1,
+      "wordCount": 179,
+      "outputWordCount": 179,
+      "modelCalls": 4,
+      "hasHeading": true,
+      "outcome": "close_to_source",
+      "closeReason": "MOSTLY_VERBATIM",
+      "scores": {
+        "meaning": 100,
+        "style": 71,
+        "fluency": 100,
+        "movement": 0,
+        "total": 86.95
+      },
+      "passive": {
+        "source": 0,
+        "output": 0,
+        "writer": 0.196
+      },
+      "faithfulness": {
+        "status": "checked",
+        "flagged": 1,
+        "revertedSentences": 1,
+        "kinds": [
+          "connective"
+        ]
+      },
+      "styleJudge": {
+        "winner": "tie",
+        "confidence": 1
+      },
+      "coverage": {
+        "status": "passed",
+        "missing": 0,
+        "misplaced": 0,
+        "outOfOrder": 0,
+        "shortBy": 0
+      },
+      "refusedGates": []
+    },
+    {
+      "index": 2,
+      "wordCount": 189,
+      "outputWordCount": 190,
+      "modelCalls": 4,
+      "hasHeading": true,
+      "outcome": "transformed",
+      "scores": {
+        "meaning": 100,
+        "style": 78,
+        "fluency": 100,
+        "movement": 14,
+        "total": 90.1
+      },
+      "passive": {
+        "source": 0,
+        "output": 0,
+        "writer": 0.196
+      },
+      "faithfulness": {
+        "status": "checked",
+        "flagged": 2,
+        "revertedSentences": 5,
+        "kinds": [
+          "dropped",
+          "new_assertion"
+        ]
+      },
+      "styleJudge": {
+        "winner": "candidate",
+        "confidence": 0.7
+      },
+      "coverage": {
+        "status": "passed",
+        "missing": 0,
+        "misplaced": 0,
+        "outOfOrder": 0,
+        "shortBy": 0
+      },
+      "refusedGates": []
+    },
+    {
+      "index": 3,
+      "wordCount": 145,
+      "outputWordCount": 145,
+      "modelCalls": 2,
+      "hasHeading": true,
+      "outcome": "kept_as_source",
+      "keptReason": "NO_SAFE_CANDIDATE",
+      "passive": {
+        "source": 0.125,
+        "output": 0.125,
+        "writer": 0.196
+      },
+      "coverage": {
+        "status": "not_rewritten",
+        "missing": 0,
+        "misplaced": 0,
+        "outOfOrder": 0,
+        "shortBy": 0
+      },
+      "refusedGates": [
+        "PARAGRAPHS",
+        "SENTENCE_COVERAGE"
+      ]
+    },
+    {
+      "index": 4,
+      "wordCount": 125,
+      "outputWordCount": 125,
+      "modelCalls": 2,
+      "hasHeading": true,
+      "outcome": "close_to_source",
+      "closeReason": "VERBATIM",
+      "passive": {
+        "source": 0,
+        "output": 0,
+        "writer": 0.196
+      },
+      "faithfulness": {
+        "status": "not_needed",
+        "flagged": 0,
+        "revertedSentences": 0,
+        "kinds": []
+      },
+      "coverage": {
+        "status": "not_rewritten",
+        "missing": 0,
+        "misplaced": 0,
+        "outOfOrder": 0,
+        "shortBy": 0
+      },
+      "refusedGates": []
+    },
+    {
+      "index": 5,
+      "wordCount": 66,
+      "outputWordCount": 66,
+      "modelCalls": 2,
+      "hasHeading": true,
+      "outcome": "close_to_source",
+      "closeReason": "VERBATIM",
+      "passive": {
+        "source": 0,
+        "output": 0,
+        "writer": 0.196
+      },
+      "faithfulness": {
+        "status": "not_needed",
+        "flagged": 0,
+        "revertedSentences": 0,
+        "kinds": []
+      },
+      "coverage": {
+        "status": "not_rewritten",
+        "missing": 0,
+        "misplaced": 0,
+        "outOfOrder": 0,
+        "shortBy": 0
+      },
+      "refusedGates": [
+        "CONTRAST",
+        "LABEL"
+      ]
+    },
+    {
+      "index": 6,
+      "wordCount": 71,
+      "outputWordCount": 71,
+      "modelCalls": 4,
+      "hasHeading": true,
+      "outcome": "transformed",
+      "scores": {
+        "meaning": 100,
+        "style": 71,
+        "fluency": 100,
+        "movement": 18,
+        "total": 86.95
+      },
+      "passive": {
+        "source": 0.333,
+        "output": 0.333,
+        "writer": 0.196
+      },
+      "faithfulness": {
+        "status": "checked",
+        "flagged": 0,
+        "revertedSentences": 0,
+        "kinds": []
+      },
+      "styleJudge": {
+        "winner": "candidate",
+        "confidence": 0.75
+      },
+      "coverage": {
+        "status": "passed",
+        "missing": 0,
+        "misplaced": 0,
+        "outOfOrder": 0,
+        "shortBy": 0
+      },
+      "refusedGates": []
+    },
+    {
+      "index": 7,
+      "wordCount": 216,
+      "outputWordCount": 216,
+      "modelCalls": 0,
+      "hasHeading": true,
+      "outcome": "preserved"
+    }
+  ]
+}
