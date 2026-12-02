@@ -3,7 +3,7 @@ import type { StyleFingerprint, WriterProfile, WritingSession } from "../src/edi
 import { buildStyleFingerprint } from "../src/profile/styleFingerprint";
 import { SYNTHETIC_CALIBRATION } from "./fixtures/briefingBenchmark";
 import { FORMAL_SAMPLE } from "./fixtures/writerSamples";
-import { MEMO_BLANK_LINES, MEMO_HEADER, MEMO_REFERENCES, MEMO_SINGLE_BREAKS } from "./fixtures/memoBenchmark";
+import { MEMO_BLANK_LINES, MEMO_HEADER, MEMO_REFERENCES, MEMO_SINGLE_BREAKS, recastMemo } from "./fixtures/memoBenchmark";
 import { extractProtectedTerms, missingProtectedTerms } from "./styleGuards";
 import { splitDraftIntoSections, transformWithProfile } from "./styleTransformer";
 
@@ -28,8 +28,6 @@ const promptOf = (options: unknown) => (options as { messages: Array<{ content: 
 const tagged = (prompt: string, tag: string) => prompt.match(new RegExp(`<${tag}>\\n([\\s\\S]*?)\\n</${tag}>`))?.[1] ?? "";
 const wordCount = (text: string) => text.trim().split(/\s+/).filter(Boolean).length;
 
-/** Moves the first sentence of each multi-sentence paragraph to its end: a real change that alters no claim. */
-const rotate = (passage: string) => passage.split("\n\n").map((paragraph) => { const sentences = paragraph.split(/(?<=[.!?])\s+/); return sentences.length > 1 ? [...sentences.slice(1), sentences[0]!].join(" ") : paragraph; }).join("\n\n");
 
 /** The model stand-in. The faithfulness judge finds nothing and the style judge prefers text A, which `first` makes the rewrite. */
 const answer = (prompt: string, structural: (passage: string) => string) => prompt.startsWith("PASS 1") ? structural(tagged(prompt, "passage")) : prompt.startsWith("PASS 2") ? tagged(prompt, "current_draft") : prompt.startsWith("FAITHFULNESS CHECK") ? '{"flags":[]}' : prompt.startsWith("STYLE JUDGE") ? '{"closer":"A","confidence":0.8}' : "";
@@ -105,7 +103,7 @@ describe("defect 4: reference lists and memo headers are preserved without a mod
 
   it("sends neither to the model and returns both verbatim", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const { ai, run } = fakeAi(rotate);
+    const { ai, run } = fakeAi(recastMemo);
     const result = await transformWithProfile(ai, MEMO_BLANK_LINES, profile, fingerprint, candidateFirst);
     expect(result.transformed.startsWith(`${MEMO_HEADER}\n\n1. Options on the table\n\n`)).toBe(true);
     expect(result.transformed.endsWith(MEMO_REFERENCES)).toBe(true);
@@ -136,7 +134,7 @@ describe("defect 5: sectioning does not depend on blank lines", () => {
 
   it.each([["blank lines", MEMO_BLANK_LINES, "\n\n"], ["single line breaks", MEMO_SINGLE_BREAKS, "\n"]])("returns the output in the writer's own line-break convention (%s)", async (_name, memo, paragraphBreak) => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const { ai } = fakeAi(rotate);
+    const { ai } = fakeAi(recastMemo);
     const result = await transformWithProfile(ai, memo, profile, fingerprint, candidateFirst);
     expect(result.transformed).not.toBe(memo);
     expect(result.transformed.includes("\n\n")).toBe(paragraphBreak === "\n\n");
@@ -197,7 +195,7 @@ describe("defect 6: failure is no longer all or nothing", () => {
     const run = vi.fn(async (_model: string, options: unknown) => {
       const prompt = promptOf(options);
       if (prompt.includes(stalled.slice(0, 60))) throw new Error("MODEL_CALL_TIMEOUT");
-      return { response: answer(prompt, rotate) };
+      return { response: answer(prompt, recastMemo) };
     });
     const result = await transformWithProfile({ run } as unknown as Ai, MEMO_BLANK_LINES, profile, fingerprint, candidateFirst);
     expect(result.sections[2]).toMatchObject({ outcome: "kept_as_source", keptReason: "NO_MODEL_OUTPUT" });
@@ -208,10 +206,10 @@ describe("defect 6: failure is no longer all or nothing", () => {
 
   it("reports metadata for every section and no text", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const result = await transformWithProfile(fakeAi(rotate).ai, MEMO_SINGLE_BREAKS, profile, fingerprint, candidateFirst);
+    const result = await transformWithProfile(fakeAi(recastMemo).ai, MEMO_SINGLE_BREAKS, profile, fingerprint, candidateFirst);
     expect(result.sections.map((section) => section.index)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
     expect(result.sections.map((section) => section.hasHeading)).toEqual([false, true, true, true, true, true, true, true]);
-    for (const section of result.sections) expect(Object.keys(section).every((key) => ["index", "hasHeading", "wordCount", "outputWordCount", "outcome", "keptReason", "closeReason", "modelCalls", "scores", "passive", "faithfulness", "styleJudge", "voiceAlignment", "refusedGates"].includes(key))).toBe(true);
+    for (const section of result.sections) expect(Object.keys(section).every((key) => ["index", "hasHeading", "wordCount", "outputWordCount", "outcome", "keptReason", "closeReason", "modelCalls", "scores", "passive", "faithfulness", "styleJudge", "voiceAlignment", "coverage", "refusedGates"].includes(key))).toBe(true);
     const serialised = JSON.stringify(result.sections);
     for (const word of ["Tavira", "leak", "WRF", "Okonjo"]) expect(serialised).not.toContain(word);
   });

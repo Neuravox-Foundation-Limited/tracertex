@@ -3,7 +3,7 @@ import type { StyleFingerprint, WriterProfile, WritingSession } from "../src/edi
 import { buildStyleFingerprint } from "../src/profile/styleFingerprint";
 import { AI_FAILURE_MESSAGES, classifyAiError, dominantFailure } from "./aiErrors";
 import { SYNTHETIC_CALIBRATION } from "./fixtures/briefingBenchmark";
-import { MEMO_BLANK_LINES } from "./fixtures/memoBenchmark";
+import { MEMO_BLANK_LINES, recastMemo } from "./fixtures/memoBenchmark";
 import { FORMAL_SAMPLE } from "./fixtures/writerSamples";
 import { evidenceReport, transformWithProfile } from "./styleTransformer";
 import { currentThinkingProfile } from "./thinkingProfile";
@@ -31,8 +31,7 @@ const aiError = (message: string) => Object.assign(new Error(message), { name: "
 const throwing = (message: string) => { const run = vi.fn(async () => { throw aiError(message); }); return { ai: { run } as unknown as Ai, run }; };
 const promptOf = (options: unknown) => (options as { messages: Array<{ content: string }> }).messages[1]!.content;
 const tagged = (prompt: string, tag: string) => prompt.match(new RegExp(`<${tag}>\\n([\\s\\S]*?)\\n</${tag}>`))?.[1] ?? "";
-const rotate = (passage: string) => passage.split("\n\n").map((paragraph) => { const parts = paragraph.split(/(?<=[.!?])\s+/); return parts.length > 1 ? [...parts.slice(1), parts[0]!].join(" ") : paragraph; }).join("\n\n");
-const answer = (prompt: string) => prompt.startsWith("PASS 1") ? rotate(tagged(prompt, "passage")) : prompt.startsWith("PASS 2") ? tagged(prompt, "current_draft") : prompt.startsWith("FAITHFULNESS CHECK") ? '{"flags":[]}' : '{"closer":"A","confidence":0.8}';
+const answer = (prompt: string) => prompt.startsWith("PASS 1") ? recastMemo(tagged(prompt, "passage")) : prompt.startsWith("PASS 2") ? tagged(prompt, "current_draft") : prompt.startsWith("FAITHFULNESS CHECK") ? '{"flags":[]}' : '{"closer":"A","confidence":0.8}';
 
 afterEach(() => { vi.restoreAllMocks(); });
 

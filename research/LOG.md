@@ -250,3 +250,27 @@ Entries up to and including the first real-document run were reconstructed on 1 
 - Hypothesis: none about style. The failure is now reported as what it is.
 - Metrics: 236 tests passing (226 before). Neurons used by this task: 0. Two ten word calls were made and both were refused before any inference ran.
 - Outcome: fixed for reporting and resilience. The allowance itself is a limit of the free plan. Local benchmark runs now have to be budgeted against the same 10,000 neurons that serve production: about 450 per run of the real note on the current model.
+
+## 2026-12-02 · Two production runs on the one-voice release, and a content loss bug
+
+- Commit: 521ed4c. Fingerprint version 4, then 5. Reported by the owner's reviewer.
+- Change: none. Two runs of the real note with the real profile. The second ran with a thinking profile of 8 observations built from 3,448 spoken words.
+- Hypothesis: with filtered formal evidence and a thinking profile, the output moves toward the writer.
+- Metrics: both HTTP 200 in 12 seconds with 24 model calls, about 490 and 508 neurons. Exact sentence retention about 0.69 in both.
+- Human reading: the output is nearly the source in both runs. Edits are at the level of one connective swapped for another and a moved time phrase. The thinking profile produced no visible change.
+- Failure: both runs lost content. In run 2 one section came back 12 words short with one full source sentence absent, after the faithfulness check reported 2 sentences flagged and 2 reverted. In run 1 another section came back 8 words short without the first sentence of its second paragraph. In run 2 that same sentence was attached to the end of the paragraph before.
+- Outcome: the near copy is the subject of the model experiment below. The content loss is a bug in the repair, fixed in the next entry.
+
+## 2026-12-02 · Sentence coverage: repair can no longer lose or move a sentence
+
+- Commit: this commit (parent 521ed4c). Worker version in the deploy entry that follows.
+- Cause, in two parts:
+  - The model sometimes drops a sentence. A dropped sentence has no counterpart in the candidate, and the repair attached such a sentence to the nearest earlier sentence that had one, across paragraph breaks. When the judge then reported the opener of a paragraph as dropped, the repair put it back at the end of the paragraph before.
+  - Nothing required a dropped sentence to come back. The repair restored it only if the unit it had been attached to happened to be reverted. If the judge flagged a different sentence, the dropped one stayed out. The gates did not see it: the content coverage gate passes at 45% of vocabulary and the length gate allowed 12%.
+- Change:
+  - The repair works one paragraph at a time. A source sentence is matched with, and put back into, its own paragraph only. A sentence the candidate dropped is always restored, whatever else is reverted. A candidate that does not keep the source's paragraphs is not repaired sentence by sentence.
+  - A new deterministic check, sentence coverage: every source sentence must be accounted for in the output (kept, rewritten, split or merged), in the same paragraph and in the same order, and the section may not be more than 5% shorter than its source. It is a gate on every candidate, which triggers the repair, and it is run again on every rewritten section after all repairs and extra passes. A section that fails that last check is returned as its source, with the reason in the metadata.
+  - The prompts no longer allow the order of points inside a paragraph to change.
+- Hypothesis: none about style. No section can come back with a sentence missing or in the wrong paragraph.
+- Metrics: both production shapes are reproduced with invented text. On the deployed code the first loses the sentence and the second moves the paragraph opener into the paragraph before. On this commit both restore it in place. 249 tests passing (236 before). Tests that used reordered sentences as a harmless change were given a different harmless change, because reordering is now refused.
+- Outcome: fixed. Neurons used: 0.

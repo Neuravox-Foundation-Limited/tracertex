@@ -83,3 +83,18 @@ By week 14, a contractor holds a costed installation plan inside the budget ceil
 export const MEMO_BLANK_LINES = `${MEMO_HEADER}\n\n${BODY}\n\n${MEMO_REFERENCES}`;
 /** The same document as it arrives from many editors: one line break between paragraphs, none blank. */
 export const MEMO_SINGLE_BREAKS = MEMO_BLANK_LINES.replace(/\n\n/g, "\n");
+
+/**
+ * A stand-in for a careful rewrite of the memo: one sentence in each section
+ * has a phrase moved, and nothing is added, dropped, reordered or put into the
+ * passive. Tests use it where they need a change that every gate accepts.
+ */
+const MEMO_RECASTS: Array<[string, string]> = [
+  ["TWA logs pressure across the northern districts every night, and NMI", "Every night TWA logs pressure across the northern districts, and NMI"],
+  ["WRF has six months left and should not use them to survey a new sector.", "With six months left, WRF should not use them to survey a new sector."],
+  ["TWA would own the assets throughout.", "Throughout, TWA would own the assets."],
+  ["The pilot should show whether an existing sensor design can get noticeably nearer to everyday use when two partners concentrate on it.", "When two partners concentrate on it, the pilot should show whether an existing sensor design can get noticeably nearer to everyday use."],
+  ["Too much specification: Make unit cost, ease of fitting and locally stocked parts fixed limits from the first day.", "Too much specification: From the first day, make unit cost, ease of fitting and locally stocked parts fixed limits."],
+  ["By week 10, the chosen sensors reach the location accuracy target set at the outset.", "The chosen sensors reach the location accuracy target set at the outset by week 10."],
+];
+export const recastMemo = (passage: string): string => MEMO_RECASTS.reduce((text, [from, to]) => text.replace(from, to), passage);

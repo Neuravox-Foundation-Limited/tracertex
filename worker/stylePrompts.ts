@@ -207,7 +207,7 @@ export function thinkingBrief(fingerprint?: StyleFingerprint): string {
   return [
     "HOW THIS PERSON MAKES A POINT (observed in their own speech, with the number of times each habit was seen)",
     ...observations.map((item) => `- ${ASPECT_LABELS[item.aspect]}: ${item.observation} (seen ${item.count} times)`),
-    "Use these for which point carries the emphasis, for the choice of connectives and plain words, and for the order of points inside a paragraph only where no sentence depends on the one before it. They say nothing about sentence length, punctuation or where sentences divide. Take none of that from them. Keep the source's register.",
+    "Use these for which point carries the emphasis inside a sentence and for the choice of connectives and plain words. Keep every sentence in its place: the same paragraph, the same order. They say nothing about sentence length, punctuation or where sentences divide. Take none of that from them. Keep the source's register.",
   ].join("\n");
 }
 
@@ -261,7 +261,7 @@ WHAT YOU MAY CHANGE, WHERE THE EXAMPLES SUPPORT IT
 1. Sentence boundaries. Split a sentence that carries more than this writer puts in one sentence. Join two short supporting sentences that this writer would write as one.
 2. Clause position. Move a condition, a reason or a time phrase the passage already contains to where this writer usually places it.
 3. Openings. Open a sentence the way this writer opens comparable sentences, using words the sentence already contains.
-4. Keep the order of the argument and the order of the sentences.
+4. Keep the order of the argument and the order of the sentences. Every sentence stays in its own paragraph, and no sentence is left out.
 
 ${formRules(passage, fingerprint)}
 

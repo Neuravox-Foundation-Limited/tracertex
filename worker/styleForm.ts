@@ -1,5 +1,6 @@
 import { rhythmSentences, rhythmWords, SHORT_SENTENCE_WORDS } from "../src/profile/rhythm";
 import { isPassiveSentence } from "../src/profile/voice";
+import { sentenceCoverage } from "./styleCoverage";
 
 /**
  * Form gates. A rewrite can keep every fact and still damage a passage by the
@@ -198,7 +199,7 @@ export const boundariesChanged = (input: string, output: string): boolean => rhy
 
 // ── All together ─────────────────────────────────────────────────────────────
 
-export type FormGate = "BOUNDARIES" | "OVER_SPLIT" | "PARAGRAPHS" | "VOICE" | "LIST_ORDER" | "CONJUNCTION_CHAIN" | "LABEL" | "MOOD" | "LENGTH";
+export type FormGate = "SENTENCE_COVERAGE" | "BOUNDARIES" | "OVER_SPLIT" | "PARAGRAPHS" | "VOICE" | "LIST_ORDER" | "CONJUNCTION_CHAIN" | "LABEL" | "MOOD" | "LENGTH";
 export interface FormReport { violations: number; voice: VoiceComparison; warnings: string[]; corrections: string[]; /** Which gates refused the output. Codes only. */ gates: FormGate[] }
 
 export interface FormOptions {
@@ -216,7 +217,11 @@ export function assessForm(input: string, output: string, options: FormOptions =
   const reordered = reorderedSeries(input, output); const chained = chainedSeries(input, output);
   const labels = lostLabels(input, output); const imperatives = lostImperatives(input, output);
   const drift = lengthDrift(input, output);
+  const coverage = sentenceCoverage(input, output);
+  // A changed paragraph count and a general change of length have gates of their own below.
+  const lost = coverage.missing > 0 || coverage.outOfOrder > 0 || coverage.shortBy > 0;
   const notes = [
+    lost ? ["SENTENCE_COVERAGE", coverage.missing ? `Output loses ${coverage.missing} source sentence${coverage.missing === 1 ? "" : "s"} from ${coverage.missing === 1 ? "its" : "their"} paragraph${coverage.misplaced ? ", moved into another paragraph" : ""}.` : coverage.outOfOrder ? "Output changes the order of sentences inside a paragraph." : `Output is ${coverage.shortBy} words shorter than the source allows.`, "Every sentence of the source keeps its place: the same paragraph, the same order, nothing left out. Put back what was dropped or moved."] : undefined,
     options.keepBoundaries && boundariesChanged(input, output) ? ["BOUNDARIES", `Output has ${rhythmSentences(output).length} sentences where the source has ${rhythmSentences(input).length}.`, "Keep every sentence boundary of the source. Do not split or join sentences. Change wording inside them only."] : undefined,
     split ? ["OVER_SPLIT", split, "The passage was cut into sentences shorter than this writer writes. Rejoin the sentences that were split and remove follow-on sentences that begin \"This includes\" or \"This\"."] : undefined,
     paragraphsChanged(input, output) ? ["PARAGRAPHS", `Output has ${paragraphCount(output)} paragraphs where the source has ${paragraphCount(input)}.`, `Keep the source's ${paragraphCount(input)} paragraphs, each with the same content, and merge or split none of them.`] : undefined,

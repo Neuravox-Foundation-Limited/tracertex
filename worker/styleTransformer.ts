@@ -4,6 +4,7 @@ import { compareProtectedFacts } from "../src/validation/compareProtectedFacts";
 import { compareSemanticSignals } from "../src/validation/compareSemanticSignals";
 import { buildRhythmProfile, OPENING_TYPES, rhythmSentences, rhythmWords } from "../src/profile/rhythm";
 import { type AiFailureCode, classifyAiError, dominantFailure, logAiFailure } from "./aiErrors";
+import { type CoverageReport, sentenceCoverage } from "./styleCoverage";
 import { compareVoice, type DivisionMeasure, measureDivision } from "./styleForm";
 import { assessSafety, authorshipGuardrails, fluencyPenalty, missingProtectedTerms, type SafetyOptions } from "./styleGuards";
 import { buildFaithfulnessPrompt, buildStyleJudgePrompt, FAITHFULNESS_SYSTEM, type FaithfulnessKind, parseFaithfulness, parseStyleJudge, STYLE_JUDGE_SYSTEM, styleJudgeExemplars } from "./styleJudges";
@@ -43,7 +44,9 @@ export type SectionOutcome = AttemptKind | "preserved";
  *   a heading with no prose).
  */
 export type SectionStatus = "transformed" | "close_to_source" | "kept_as_source" | "preserved";
-export type KeptReason = "NO_MODEL_OUTPUT" | "NO_SAFE_CANDIDATE" | "GLOBAL_VALIDATION" | "FAITHFULNESS";
+export type KeptReason = "NO_MODEL_OUTPUT" | "NO_SAFE_CANDIDATE" | "GLOBAL_VALIDATION" | "FAITHFULNESS" | "COVERAGE";
+/** The last check on a rewritten section. "not_rewritten" means the source was returned, so there was nothing to lose. */
+export interface CoverageResult extends Omit<CoverageReport, "ok"> { status: "passed" | "failed" | "not_rewritten" }
 /**
  * Why a section counts as close to source. The first three return the source
  * itself. With "MOSTLY_VERBATIM" and "STYLE_TIE" the rewrite is returned, and
@@ -103,8 +106,8 @@ export interface OneVoiceReport { basis: "unchanged_sections" | "source_document
 export interface FaithfulnessReport { status: "checked" | "unchecked" | "not_needed"; flagged: number; revertedSentences: number; kinds: FaithfulnessKind[] }
 export interface StyleJudgeReport { winner: "candidate" | "source" | "tie" | "unavailable"; confidence: number }
 export interface PassiveReport { source: number; output: number; writer?: number }
-export interface SectionSummary { index: number; hasHeading: boolean; wordCount: number; outputWordCount: number; outcome: SectionStatus; keptReason?: KeptReason; closeReason?: CloseReason; modelCalls: number; scores?: { meaning: number; style: number; fluency: number; movement: number; total: number }; passive?: PassiveReport; faithfulness?: FaithfulnessReport; styleJudge?: StyleJudgeReport; voiceAlignment?: VoiceAlignment; /** Gates that refused at least one candidate for this section, as codes. */ refusedGates?: string[] }
-export interface SectionDiagnostics { sectionIndex: number; hasHeading: boolean; outcome: SectionStatus; keptReason?: KeptReason; closeReason?: CloseReason; wordCount: number; outputWordCount: number; modelCalls: number; attempts: AttemptDiagnostics[]; selectedAttempt: SectionOutcome; selectedCandidateIndex: number; passive?: PassiveReport; faithfulness?: FaithfulnessReport; styleJudge?: StyleJudgeReport; voiceAlignment?: VoiceAlignment; selectionReason: string }
+export interface SectionSummary { index: number; hasHeading: boolean; wordCount: number; outputWordCount: number; outcome: SectionStatus; keptReason?: KeptReason; closeReason?: CloseReason; modelCalls: number; scores?: { meaning: number; style: number; fluency: number; movement: number; total: number }; passive?: PassiveReport; faithfulness?: FaithfulnessReport; styleJudge?: StyleJudgeReport; voiceAlignment?: VoiceAlignment; coverage?: CoverageResult; /** Gates that refused at least one candidate for this section, as codes. */ refusedGates?: string[] }
+export interface SectionDiagnostics { sectionIndex: number; hasHeading: boolean; outcome: SectionStatus; keptReason?: KeptReason; closeReason?: CloseReason; wordCount: number; outputWordCount: number; modelCalls: number; attempts: AttemptDiagnostics[]; selectedAttempt: SectionOutcome; selectedCandidateIndex: number; passive?: PassiveReport; faithfulness?: FaithfulnessReport; styleJudge?: StyleJudgeReport; voiceAlignment?: VoiceAlignment; coverage?: CoverageResult; selectionReason: string }
 export interface TransformationDiagnostics {
   sections: SectionDiagnostics[];
   modelCalls: number;
@@ -521,6 +524,21 @@ export async function transformWithProfile(ai: Ai, draft: string, profile: Write
   // model, a failed request, or a call that succeeded and returned no text.
   if (!results.some((result) => result.generated)) throw new Error(dominantFailure(budget.failures));
   const oneVoice = await alignVoices(results);
+  // The last gate, after every repair and every extra pass. Each sentence of
+  // the source must be accounted for, in its own paragraph and in order, and
+  // the section may not come back more than a twentieth shorter. A section
+  // that fails goes back as its source.
+  const blank: Omit<CoverageReport, "ok"> = { missing: 0, misplaced: 0, outOfOrder: 0, paragraphsDiffer: false, shortBy: 0 };
+  for (const result of results) {
+    if (result.diagnostics.outcome === "preserved") continue;
+    if (result.outputBody === result.sourceBody) { result.diagnostics.coverage = { status: "not_rewritten", ...blank }; continue; }
+    const { ok, ...coverage } = sentenceCoverage(result.sourceBody, result.outputBody);
+    result.diagnostics.coverage = { status: ok ? "passed" : "failed", ...coverage };
+    if (ok) continue;
+    console.warn(JSON.stringify({ message: "Section failed the coverage gate", code: "COVERAGE_FAILED", section: result.diagnostics.sectionIndex, ...coverage }));
+    result.outputBody = result.sourceBody; result.score = undefined;
+    result.diagnostics = { ...result.diagnostics, outcome: "kept_as_source", keptReason: "COVERAGE", closeReason: undefined, outputWordCount: result.diagnostics.wordCount, selectedAttempt: "preserved", selectedCandidateIndex: -1, selectionReason: "The rewrite lost a source sentence, moved one, or came back too short. Source returned." };
+  }
   // A section marked close to source may still carry a rewrite, so the text decides, not the label.
   const rewritten = (result: SectionResult) => result.diagnostics.outcome !== "preserved" && result.outputBody !== result.sourceBody;
   const assemble = (reverted: Set<number>) => sections.map((section, index) => `${section.leading}${renderSection(section, rewritten(results[index]!) && !reverted.has(index) ? results[index]!.outputBody : undefined, paragraphBreak)}`).join("");
@@ -563,6 +581,6 @@ export async function transformWithProfile(ai: Ai, draft: string, profile: Write
   const passive: PassiveReport = { source: voice.sourceShare, output: voice.outputShare, ...(writerPassiveShare === undefined ? {} : { writer: writerPassiveShare }) };
   const closeToSource = prose.length > 0 && prose.every((result) => result.diagnostics.outcome !== "transformed");
   const diagnostics: TransformationDiagnostics = { sections: results.map((result) => result.diagnostics), modelCalls: budget.used, neurons: round(budget.neurons), aiFailures: budget.failures, closeToSource, revertedSections: reverted.size, movement, passive, evidence: evidenceReport(fingerprint, prose.map((result) => result.sourceBody), register), oneVoice, globalValidation: { protectedFactFailures: global.protectedFactFailures, semanticWarnings: globalSemantic.length, hardFailures: global.hardFailures }, selectionReason: "Each section pools its construction and voice candidates and their sentence-repaired versions. The best candidate that passes the safety, form and fluency gates is checked for faithfulness by a model, with flagged sentences reverted, and then compared blind with the source for likeness to the writer. A section the writer would not change is returned as its source. Movement is reported and does not rank candidates." };
-  const sectionSummaries: SectionSummary[] = results.map(({ diagnostics: section, score }) => ({ index: section.sectionIndex, hasHeading: section.hasHeading, wordCount: section.wordCount, outputWordCount: section.outputWordCount, outcome: section.outcome, ...(section.keptReason ? { keptReason: section.keptReason } : {}), ...(section.closeReason ? { closeReason: section.closeReason } : {}), modelCalls: section.modelCalls, ...(score ? { scores: { meaning: score.meaning, style: score.style, fluency: score.fluency, movement: score.movement, total: score.total } } : {}), ...(section.passive ? { passive: section.passive } : {}), ...(section.faithfulness ? { faithfulness: section.faithfulness } : {}), ...(section.styleJudge ? { styleJudge: section.styleJudge } : {}), ...(section.voiceAlignment ? { voiceAlignment: section.voiceAlignment } : {}), ...(section.attempts.length ? { refusedGates: [...new Set(section.attempts.flatMap((attempt) => attempt.candidates.flatMap((candidate) => candidate.diagnostics.gates)))].sort() } : {}) }));
+  const sectionSummaries: SectionSummary[] = results.map(({ diagnostics: section, score }) => ({ index: section.sectionIndex, hasHeading: section.hasHeading, wordCount: section.wordCount, outputWordCount: section.outputWordCount, outcome: section.outcome, ...(section.keptReason ? { keptReason: section.keptReason } : {}), ...(section.closeReason ? { closeReason: section.closeReason } : {}), modelCalls: section.modelCalls, ...(score ? { scores: { meaning: score.meaning, style: score.style, fluency: score.fluency, movement: score.movement, total: score.total } } : {}), ...(section.passive ? { passive: section.passive } : {}), ...(section.faithfulness ? { faithfulness: section.faithfulness } : {}), ...(section.styleJudge ? { styleJudge: section.styleJudge } : {}), ...(section.voiceAlignment ? { voiceAlignment: section.voiceAlignment } : {}), ...(section.coverage ? { coverage: section.coverage } : {}), ...(section.attempts.length ? { refusedGates: [...new Set(section.attempts.flatMap((attempt) => attempt.candidates.flatMap((candidate) => candidate.diagnostics.gates)))].sort() } : {}) }));
   return { transformed, scores: results.flatMap((result) => result.score ? [result.score] : []), sections: sectionSummaries, closeToSource, diagnostics };
 }
