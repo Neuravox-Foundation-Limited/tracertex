@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { NavLink, Outlet } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { backfillSessions } from "../storage/backfill";
+import { backfillRevisionPairs } from "../revisions/backfillRevisions";
 
 const navigation = [
   { to: "/write", label: "Write", icon: Feather },
@@ -20,7 +21,8 @@ export function AppShell() {
   useEffect(() => {
     if (!userId) return;
     let active = true; let timer: number | undefined;
-    void backfillSessions().then((result) => {
+    // Revision pairs follow the sessions, so a pair never arrives for a session the server has not seen.
+    void backfillSessions().then((result) => { void backfillRevisionPairs(); return result; }).then((result) => {
       if (!active || !result.rebuilt) return;
       setProfileUpdated(true);
       timer = window.setTimeout(() => setProfileUpdated(false), 6_000);

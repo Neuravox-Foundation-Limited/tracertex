@@ -3,7 +3,9 @@ import { progressForCompletedTasks } from "../src/auth/onboarding";
 import { D1UserRepository, ensureApplicationUser, getVerifiedIdentity } from "./auth";
 import { AI_FAILURE_MESSAGES, type AiFailureCode, dominantFailure } from "./aiErrors";
 import { heldOutEvaluation } from "./heldOut";
+import { inferPreferences } from "./preferences";
 import { loadActiveProfile } from "./profileApi";
+import { loadPreferences, revisionStatus, revisionTablesReady, savePreferences, saveRevisionPairs, validateRevisionUpload } from "./revisionStore";
 import { addSample, deleteSample, listSamples, rebuildFingerprint, sessionIdsWithText, withCurrentEvidence } from "./styleEvidence";
 import { STYLE_MODEL, transformWithProfile } from "./styleTransformer";
 import { currentCorpusKey, loadPairs, pairStatus, pairTablesReady, rebuildPairs, saveHeldOut } from "./transferPairStore";
@@ -98,6 +100,31 @@ async function rebuildStylePairs(request: Request, env: Env, user: AppUser): Pro
   return result.failed ? aiFailureResponse(result.aiFailures, "Your style pairs are unchanged.") : json(result);
 }
 
+/**
+ * Stores one session's revision pairs, then reads them once for preferences.
+ * Counts only in the response and in the log. Pair text never leaves the server.
+ */
+async function saveRevisions(request: Request, env: Env, user: AppUser): Promise<Response> {
+  const valid = validateRevisionUpload(await parseBody(request));
+  if (!valid.ok) return json({ error: valid.error }, valid.status);
+  const pending = () => json({ error: "Revision pairs cannot be saved yet. The database needs an update first.", code: "MIGRATION_PENDING" }, 503);
+  // No model call is made until there is somewhere to store what it infers.
+  if (!await revisionTablesReady(env.DB)) return pending();
+  const saved = await saveRevisionPairs(env.DB, user.id, valid.upload);
+  if (saved.pending) return pending();
+  let updated = false; let count = (await loadPreferences(env.DB, user.id)).length; let neurons = 0;
+  if (saved.stored > 0) {
+    // A failed inference never fails the save. The pairs are stored either way.
+    try {
+      const inference = await inferPreferences(env.AI, valid.upload.pairs, await loadPreferences(env.DB, user.id), valid.upload.kind === "post_edit");
+      neurons = inference.neurons;
+      if (inference.updated && await savePreferences(env.DB, user.id, inference.preferences)) { updated = true; count = inference.preferences.length; }
+    } catch { /* The stored preferences stay as they were. */ }
+  }
+  console.log(JSON.stringify({ message: "revision pairs saved", userId: user.id, kind: valid.upload.kind, register: valid.upload.register, stored: saved.stored, dropped: valid.dropped, preferencesUpdated: updated, preferences: count, neurons }));
+  return json({ stored: saved.stored, preferences: { updated, count } }, 201);
+}
+
 /** The held-out check: numbers only, stored beside the build they describe. */
 async function runHeldOutCheck(env: Env, user: AppUser): Promise<Response> {
   const [pairs, fingerprint] = await Promise.all([loadPairs(env.DB, user.id), currentFingerprint(env, user)]);
@@ -136,7 +163,7 @@ async function transformDraft(request: Request, env: Env, user: AppUser, ctx: Ex
     ctx.waitUntil(rebuildFingerprint(env.DB, env.AI, user).catch(() => undefined));
   }
   console.log(JSON.stringify({ message: "transformation diagnostics", userId: user.id, wallTimeMs, ...result.diagnostics }));
-  return json({ transformed: result.transformed, provider: "Cloudflare Workers AI", model: STYLE_MODEL, profileVersion: profile.version, profileConfidence: profile.confidence.overall, candidateScores: result.scores.map((score) => ({ meaning: score.meaning, style: score.style, fluency: score.fluency, movement: score.movement, total: score.total, valid: score.valid, warnings: score.warnings })), movement: result.diagnostics.movement, passive: result.diagnostics.passive, evidence: result.diagnostics.evidence, oneVoice: result.diagnostics.oneVoice, sections: result.sections, closeToSource: result.closeToSource, modelCalls: result.diagnostics.modelCalls, neurons: result.diagnostics.neurons, aiFailures: result.diagnostics.aiFailures, wallTimeMs, fingerprintVersion: fingerprint?.version, wordCounts: { source: words(draft), output: words(result.transformed) } });
+  return json({ transformed: result.transformed, provider: "Cloudflare Workers AI", model: STYLE_MODEL, profileVersion: profile.version, profileConfidence: profile.confidence.overall, candidateScores: result.scores.map((score) => ({ meaning: score.meaning, style: score.style, fluency: score.fluency, movement: score.movement, total: score.total, valid: score.valid, warnings: score.warnings })), movement: result.diagnostics.movement, register: result.diagnostics.register, passive: result.diagnostics.passive, evidence: result.diagnostics.evidence, oneVoice: result.diagnostics.oneVoice, sections: result.sections, closeToSource: result.closeToSource, modelCalls: result.diagnostics.modelCalls, neurons: result.diagnostics.neurons, aiFailures: result.diagnostics.aiFailures, wallTimeMs, fingerprintVersion: fingerprint?.version, wordCounts: { source: words(draft), output: words(result.transformed) } });
 }
 
 async function activeProfile(env: Env, user: AppUser): Promise<Response> {
@@ -195,6 +222,8 @@ export default {
         if (url.pathname === "/api/writing-samples" && request.method === "POST") return await createWritingSample(request, env, user);
         const sampleId = url.pathname.match(/^\/api\/writing-samples\/([\w-]{1,64})$/)?.[1];
         if (sampleId && request.method === "DELETE") return await removeWritingSample(sampleId, env, user);
+        if (url.pathname === "/api/revision-pairs" && request.method === "POST") return await saveRevisions(request, env, user);
+        if (url.pathname === "/api/revision-pairs" && request.method === "GET") return json(await revisionStatus(env.DB, user.id));
         if (url.pathname === "/api/transfer-pairs" && request.method === "GET") return json(await pairStatus(env.DB, user.id, await currentCorpusKey(env.DB, user.id)));
         if (url.pathname === "/api/transfer-pairs/rebuild" && request.method === "POST") return await rebuildStylePairs(request, env, user);
         if (url.pathname === "/api/evaluation/held-out" && request.method === "POST") return await runHeldOutCheck(env, user);

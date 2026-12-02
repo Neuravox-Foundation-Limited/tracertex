@@ -10,6 +10,18 @@ Secondary question: how much genuine writing is needed before gains flatten?
 
 The question was narrowed on 1 December 2026. The reasoning is in [DECISIONS.md](DECISIONS.md).
 
+## What the literature says
+
+Read by the reviewer and recorded on 2 December 2026. These set what to expect and what to avoid.
+
+- Wang et al., EMNLP Findings 2025: few-shot imitation of everyday authors remains weak across six models. More demonstrations (2 to 10) barely help. Selecting examples by content similarity sharply lowers authorship accuracy.
+- SP-REFINE (arXiv 2611.27211): a fixed style schema with quoted evidence and habits to avoid, used to revise a sample-grounded draft with self-scoring, beats sample-only prompting. A profile alone loses in every comparison.
+- Gao et al., NeurIPS 2024 (PRELUDE and CIPHER): preferences inferred from a user's edits and retrieved by context reduce later edit cost.
+- A 2026 post-editing study (arXiv 2604.24444): people's own edits move text toward their writing and make it feel theirs.
+- Patel et al. (STYLL) and later comparisons: prompting methods move text only a small distance toward the author. Expect modest gains.
+
+Where this project stood on that date: faithfulness works (no fact failures, the coverage gate holds, length within 1%). Voice does not. Five conditioning methods (statistics, exemplars, a formal sample, a spoken thinking profile, transfer pairs) each produced a near copy or a worse text, and a 120B model did no better. Revision traces, which the research question is about, had never reached the engine.
+
 ## The system in one page
 
 A writer completes four short calibration tasks in the app's editor (personal, explanation, argument, revision). The editor records every insertion, deletion, replacement, cursor move and pause locally in the browser. From these sessions the app builds two things.

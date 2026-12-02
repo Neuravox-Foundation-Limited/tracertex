@@ -119,6 +119,34 @@ export interface WritingSample { id: string; register: EvidenceRegister; /** Abs
  */
 export type EvidenceKind = "written" | "spoken" | "edited";
 
+/**
+ * Where a revision pair came from.
+ * - "calibration": the writer changed their own text while writing a calibration task.
+ * - "speak_edit": the writer edited a transcript of their own speech into prose.
+ * - "post_edit": the writer corrected TracerText's output. These say most directly what the engine got wrong for this writer.
+ */
+export type RevisionKind = "calibration" | "speak_edit" | "post_edit";
+
+/**
+ * One revision: a sentence as it stood, and the same sentence after the writer
+ * changed it, with the words taken out and put in. Private to the user. Never logged.
+ */
+export interface RevisionPair { id: string; sessionId: string; kind: RevisionKind; register: EvidenceRegister; before: string; after: string; removed: string; inserted: string; /** Milliseconds into the session, or since the output was shown. */ at: number; createdAt?: string }
+
+/** A preference inferred from revision pairs: what the writer chose over what the text had, and how many revisions show it. */
+export interface StylePreference { statement: string; count: number; /** How many of those revisions were corrections of TracerText's own output. */ postEdits: number }
+
+/** The fixed set of things a style checklist records about a writer. */
+export type ChecklistField = "openings" | "linking" | "qualification" | "connectives_used" | "connectives_avoided" | "progression" | "words" | "punctuation" | "avoid";
+/** One filled entry: what the writer does, and at least two instances quoted from their own writing. */
+export interface ChecklistEntry { field: ChecklistField; statement: string; evidence: string[]; /** True when the instances come from speech, which is allowed for word-level preferences and connectives only. */ fromSpeech?: boolean }
+/**
+ * An evidence-bound description of how one writer writes. Every entry cites
+ * the writer's own words. A field with no evidence has no entry. Built by one
+ * model call when the written corpus changes, and cached.
+ */
+export interface StyleChecklist { corpusKey: string; rules: number; createdAt: string; entries: ChecklistEntry[] }
+
 /** What a passage is doing, so that examples can be matched to the passage being rewritten. */
 export type SentenceFunction = "claim" | "evidence" | "recommendation" | "condition" | "list_item";
 
@@ -204,6 +232,7 @@ export interface StyleFingerprint {
   /** Pasted writing samples that contributed, by id. */
   sourceSampleIds?: string[];
   thinkingProfile?: ThinkingProfile;
+  styleChecklist?: StyleChecklist;
   confidence: { statistics: number; rhetoricalPatterns: number; exemplars: number; overall: number };
 }
 

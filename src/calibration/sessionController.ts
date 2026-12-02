@@ -5,6 +5,8 @@ import { calculateSessionMetrics } from "../profile/extractFeatures";
 import { aggregateWriterProfile } from "../profile/aggregateProfile";
 import { getActiveLocalUserId, getLatestProfile, getSessions, saveEventBatch, saveProfile, saveSession } from "../storage/indexedDb";
 import { syncSessionSummary, syncWriterProfile } from "../storage/sync";
+import { registerOfTask } from "../profile/styleFingerprint";
+import { deriveRevisionPairs, uploadRevisionPairs } from "../revisions/revisionPairs";
 
 export interface ActiveSession { id: string; startedAtMs: number; prompt: CalibrationPrompt; recorder: EventRecorder }
 
@@ -38,5 +40,7 @@ export async function finalizeSession(active: ActiveSession, finalDocument: stri
   const profile = { ...aggregateWriterProfile(sessions, await getLatestProfile()), id: crypto.randomUUID(), userId };
   await saveProfile(profile);
   if (sync) await Promise.all([syncSessionSummary(session), syncWriterProfile(profile)]);
+  // What the writer changed while writing is evidence of its own. A failed upload is picked up by the backfill on a later visit.
+  if (sync) void uploadRevisionPairs({ sessionId: session.id, kind: "calibration", register: registerOfTask(session.taskType), pairs: deriveRevisionPairs(session) });
   return session;
 }

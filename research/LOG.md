@@ -338,3 +338,25 @@ Entries up to and including the first real-document run were reconstructed on 1 
   - The query meant to capture row counts before the migration failed on its output format, so there is no before-count from this step. The after-counts agree with every figure recorded earlier the same day: the latest fingerprint is version 5, there are 2 writing samples of 1,793 and 3,555 words, 2 sessions hold final text, and the active profile is version 6. The migration ran four statements, all of them creating new objects.
   - No pending migrations remain.
 - Outcome: applied. Model calls made: 0. Neurons used: 0. Pairs can now be built from the Profile page.
+
+## 2026-12-02 · Production: transfer pairs built, held-out check run
+
+- Commit: e3568c7 with migration 0006 applied. Reported by the owner's reviewer.
+- Change: none. Pairs were built from the owner's corpus and the held-out check was run.
+- Hypothesis: conditioning on transfer pairs moves a generic rendering toward the writer's own passage.
+- Metrics: held-out word overlap with the writer's passage was 0.69 for the generic rendering and 0.69 after conversion. 0 of 3 held-out passages moved closer.
+- Outcome: failed. No gain. With the four earlier methods this makes five conditioning methods that produced a near copy or a worse text. The trigger named in D26 for revisiting that decision is met. The next step is the input the research question is about and that none of the five used: the writer's own revisions.
+
+## 2026-12-02 · Revision traces become data
+
+- Commit: this commit (parent 9c056fd). Worker version in the deploy entry that follows.
+- Change:
+  - Revision pairs are derived in the browser from recorded editing events. A revision episode starts when the writer deletes or replaces text and runs through what they type in the same place without a pause of more than two seconds. Each episode gives one pair: the sentence before and the sentence after. Typo fixes (one or two characters inside one word), pure additions, pure deletions and episodes containing a paste are left out.
+  - Pairs are uploaded when a calibration session completes, and once for each genuine session still held in the browser.
+  - On the Write page, the writer's changes to TracerText's output are stored as pairs of kind `post_edit` when they copy, export or press "Save my edits".
+  - Server: two new tables (migration 0007), user-scoped. Each saved session triggers at most one model call that turns its pairs into preference statements of the form "prefers X where the text had Y", each with a count. At most 20 are kept. A statement seen once is dropped unless a post-edit shows it.
+  - Everything works before the migration is applied: uploads answer that the database needs an update, no model call is made, and the browser tries again on a later visit.
+  - The engine does not read the preferences yet.
+- Hypothesis: none yet. This makes the research input exist. Whether it helps is what the controlled test will measure.
+- Metrics: 345 tests passing (295 before), all on the stand-in model. Neurons used: 0.
+- Outcome: built. Migration 0007 is written and not applied.
