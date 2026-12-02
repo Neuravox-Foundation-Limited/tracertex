@@ -418,3 +418,5 @@ p { color: var(--text-secondary); line-height: 1.55; }
 .add-writing-list li { display: grid; grid-template-columns: 1fr 1fr 1fr auto; align-items: center; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--border); font-size: .72rem; }
 .add-writing-controls .field-label { gap: 10px; }
 .add-writing .button-row { align-items: center; }
+.style-pairs .button-row { align-items: center; }
+.style-pairs-result { margin: 12px 0 0; }

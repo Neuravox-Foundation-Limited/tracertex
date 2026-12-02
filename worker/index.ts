@@ -1,10 +1,12 @@
 import type { AppUser, CalibrationTaskType } from "../src/editor/eventTypes";
 import { progressForCompletedTasks } from "../src/auth/onboarding";
 import { D1UserRepository, ensureApplicationUser, getVerifiedIdentity } from "./auth";
-import { AI_FAILURE_MESSAGES, type AiFailureCode } from "./aiErrors";
+import { AI_FAILURE_MESSAGES, type AiFailureCode, dominantFailure } from "./aiErrors";
+import { heldOutEvaluation } from "./heldOut";
 import { loadActiveProfile } from "./profileApi";
 import { addSample, deleteSample, listSamples, rebuildFingerprint, sessionIdsWithText, withCurrentEvidence } from "./styleEvidence";
 import { STYLE_MODEL, transformWithProfile } from "./styleTransformer";
+import { currentCorpusKey, loadPairs, pairStatus, pairTablesReady, rebuildPairs, saveHeldOut } from "./transferPairStore";
 import type { StyleFingerprint, WriterProfile } from "../src/editor/eventTypes";
 
 const REQUIRED_TASKS: CalibrationTaskType[] = ["personal", "explanation", "argument", "revision"];
@@ -74,6 +76,38 @@ async function saveProfile(request: Request, env: Env, user: AppUser): Promise<R
 const THINKING_RETRY_MS = 60 * 60 * 1000;
 const lastThinkingRetry = new Map<string, number>();
 
+/** The user's latest fingerprint, with its text-derived statistics brought up to the current rules. */
+async function currentFingerprint(env: Env, user: AppUser): Promise<StyleFingerprint | undefined> {
+  const row = await env.DB.prepare("SELECT fingerprint_json FROM style_fingerprints WHERE user_id = ? ORDER BY version DESC LIMIT 1").bind(user.id).first<{ fingerprint_json: string }>();
+  const stored = row ? JSON.parse(row.fingerprint_json) as StyleFingerprint : undefined;
+  return stored ? withCurrentEvidence(env.DB, user.id, stored) : undefined;
+}
+
+/** What to tell the user when the AI service, and nothing in their writing, stopped a build or a check. */
+function aiFailureResponse(failures: Partial<Record<AiFailureCode, number>>, unchanged: string): Response {
+  const code = dominantFailure(failures);
+  return json({ error: AI_FAILURE_MESSAGES[code].replace("Your draft is unchanged.", unchanged), code }, code === "AI_QUOTA_EXHAUSTED" ? 429 : 503);
+}
+
+/** Numbers only. Pair text never leaves the server. */
+async function rebuildStylePairs(request: Request, env: Env, user: AppUser): Promise<Response> {
+  const body = await parseBody(request).catch(() => ({} as Record<string, unknown>));
+  // No model call is made until there is somewhere to store what it builds.
+  if (!await pairTablesReady(env.DB)) return json({ error: "Style pairs cannot be built yet. The database needs an update first. Nothing was changed and no AI allowance was used.", code: "MIGRATION_PENDING" }, 503);
+  const result = await rebuildPairs(env.DB, env.AI, user.id, { force: body.force === true });
+  return result.failed ? aiFailureResponse(result.aiFailures, "Your style pairs are unchanged.") : json(result);
+}
+
+/** The held-out check: numbers only, stored beside the build they describe. */
+async function runHeldOutCheck(env: Env, user: AppUser): Promise<Response> {
+  const [pairs, fingerprint] = await Promise.all([loadPairs(env.DB, user.id), currentFingerprint(env, user)]);
+  const report = await heldOutEvaluation(env.AI, pairs, fingerprint);
+  console.log(JSON.stringify({ message: "held-out check", userId: user.id, ...report }));
+  if (report.status === "no_conversions" && Object.keys(report.aiFailures).length) return aiFailureResponse(report.aiFailures, "Nothing was changed.");
+  if (report.status === "completed") await saveHeldOut(env.DB, user.id, report);
+  return json(report);
+}
+
 async function transformDraft(request: Request, env: Env, user: AppUser, ctx: ExecutionContext): Promise<Response> {
   const body = await parseBody(request);
   const draft = typeof body.draft === "string" ? body.draft.trim() : "";
@@ -81,11 +115,11 @@ async function transformDraft(request: Request, env: Env, user: AppUser, ctx: Ex
   if (draft.length > 60_000) return json({ error: "Drafts must be 60,000 characters or fewer." }, 413);
   const profile = await loadActiveProfile(env.DB, user.id);
   if (!profile) return json({ error: "Complete calibration to create an active Writer Profile." }, 409);
-  const fingerprintRow = await env.DB.prepare("SELECT fingerprint_json FROM style_fingerprints WHERE user_id = ? ORDER BY version DESC LIMIT 1").bind(user.id).first<{ fingerprint_json: string }>();
-  const stored = fingerprintRow ? JSON.parse(fingerprintRow.fingerprint_json) as StyleFingerprint : undefined;
-  const fingerprint = stored ? await withCurrentEvidence(env.DB, user.id, stored) : undefined;
+  const fingerprint = await currentFingerprint(env, user);
+  // Empty until the pairs are built, and empty before migration 0006 is applied. The transform then runs on exemplars alone.
+  const pairs = await loadPairs(env.DB, user.id);
   let result; const startedAt = Date.now();
-  try { result = await transformWithProfile(env.AI, draft, profile, fingerprint); }
+  try { result = await transformWithProfile(env.AI, draft, profile, fingerprint, { pairs }); }
   catch (error) {
     const code = error instanceof Error && /^[A-Z_]+$/.test(error.message) ? error.message : "GENERATION_FAILED";
     console.error(JSON.stringify({ message: "transformation failed", code, userId: user.id, wallTimeMs: Date.now() - startedAt }));
@@ -161,6 +195,9 @@ export default {
         if (url.pathname === "/api/writing-samples" && request.method === "POST") return await createWritingSample(request, env, user);
         const sampleId = url.pathname.match(/^\/api\/writing-samples\/([\w-]{1,64})$/)?.[1];
         if (sampleId && request.method === "DELETE") return await removeWritingSample(sampleId, env, user);
+        if (url.pathname === "/api/transfer-pairs" && request.method === "GET") return json(await pairStatus(env.DB, user.id, await currentCorpusKey(env.DB, user.id)));
+        if (url.pathname === "/api/transfer-pairs/rebuild" && request.method === "POST") return await rebuildStylePairs(request, env, user);
+        if (url.pathname === "/api/evaluation/held-out" && request.method === "POST") return await runHeldOutCheck(env, user);
         if (url.pathname === "/api/transform" && request.method === "POST") return await transformDraft(request, env, user, ctx);
         return json({ error: "Not found" }, 404);
       }
