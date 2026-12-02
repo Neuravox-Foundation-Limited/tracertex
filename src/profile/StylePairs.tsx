@@ -15,7 +15,7 @@ async function errorFrom(response: Response, fallback: string): Promise<string> 
  */
 export function StylePairs() {
   const [status, setStatus] = useState<PairStatus>();
-  const [busy, setBusy] = useState<"build" | "check" | "">("");
+  const [busy, setBusy] = useState<"build" | "check" | "compare" | "">("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [conditions, setConditions] = useState<ConditionsReport[]>([]);
