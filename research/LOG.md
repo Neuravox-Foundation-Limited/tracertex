@@ -326,3 +326,15 @@ Entries up to and including the first real-document run were reconstructed on 1 
 - Change: none beyond the commits. Migration 0006 is not applied to production.
 - Metrics: the build check passed. Signed out, `/api/health` and `/api/transfer-pairs` answer 302 to the Access login. Neurons used by this task: 0. The day's total stands at 4,830.
 - Outcome: deployed and inert until the migration is applied and the pairs are built. Until then every transform runs as before, on exemplars.
+
+## 2026-12-02 · Migration 0006 applied to production
+
+- Commit: e3568c7 (no code change). Worker version: 40ac6fcb-534a-4c76-b3f0-17e8b86e9184.
+- Change: the owner authorised migration `0006_transfer_pairs.sql`. It was applied to the production D1 database. It creates two tables, `transfer_pairs` and `transfer_pair_builds`, and one index. It alters no existing table.
+- Hypothesis: none. Deployment record.
+- Metrics:
+  - Tables before: `session_metrics`, `sessions`, `settings`, `style_fingerprints`, `transformations`, `users`, `writer_profiles`, `writer_profiles_legacy`, `writing_samples`. Tables after: the same nine and the two new ones.
+  - Row counts after: users 1, sessions 10, session_metrics 10, writer_profiles 6, writer_profiles_legacy 0, style_fingerprints 5, writing_samples 2, settings 0, transformations 0. Both new tables hold 0 rows.
+  - The query meant to capture row counts before the migration failed on its output format, so there is no before-count from this step. The after-counts agree with every figure recorded earlier the same day: the latest fingerprint is version 5, there are 2 writing samples of 1,793 and 3,555 words, 2 sessions hold final text, and the active profile is version 6. The migration ran four statements, all of them creating new objects.
+  - No pending migrations remain.
+- Outcome: applied. Model calls made: 0. Neurons used: 0. Pairs can now be built from the Profile page.
