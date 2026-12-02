@@ -413,3 +413,10 @@ Entries up to and including the first real-document run were reconstructed on 1 
 - Metrics: 374 tests passing (367 before), all on the stand-in model. No run of the check has been made on any real corpus. Neurons used: 0.
 - Not done: Part D. The owner's second message was also cut off, in Part D item 1, after "which let clumsy clause-joining". No readability check is built.
 - Outcome: the test is ready for the owner's reviewer to run once.
+
+## 2026-12-02 · Criterion release deployed
+
+- Commits: 0abc1d0 and 61c5d29. Worker version: 35450673-048e-451d-9ea5-156efbcb3066.
+- Change: 0abc1d0 did not compile, because one state type in the Profile page lacked a value. 61c5d29 adds it. Production was never served from 0abc1d0.
+- Metrics: the build check passed on 61c5d29. Signed out, `/api/health` answers 302 to the Access login. 374 tests passing. Neurons used: 0.
+- Outcome: deployed.
